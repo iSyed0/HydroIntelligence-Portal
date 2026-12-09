@@ -1,0 +1,92 @@
+# HydroAI - the whole platform in Docker.
+#
+#   docker compose up -d --build          start everything
+#   .\scripts\docker_init_db.ps1          first time only: copy your local "hydro" database into the container
+#   docker compose down                   stop (data is kept in Docker volumes)
+#
+# Address                      What
+# http://localhost:8080        dashboard
+# http://localhost:8800/docs   API documentation
+# http://localhost:5000        MLflow (experiments and model registry)
+# http://localhost:8081        Airflow (pipeline schedules and run history)
+# localhost:5433               PostGIS database (user postgres, password from .env)
+#
+# Ports differ from local development (8000/5173/5432) so both can run side by side.
+# Passwords come from .env (POSTGRES_PASSWORD) - never written in this file.
+
+name: hydroai
+
+x-db-env: &db-env
+  POSTGRES_HOST: db
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+  POSTGRES_DB: hydro
+
+services:
+  db:
+    image: postgis/postgis:18-3.7
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: hydro
+    ports: ["5433:5432"]
+    volumes: [hydro-db:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d hydro"]
+      interval: 10s
+      retries: 10
+
+  api:
+    build: { context: ., dockerfile: docker/api.Dockerfile }
+    environment:
+      <<: *db-env
+      CORS_ORIGINS: http://localhost:8080
+    volumes:
+      - ./models:/app/models:ro
+      - ./outputs:/app/outputs:ro
+    ports: ["8800:8000"]
+    depends_on: { db: { condition: service_healthy } }
+    restart: unless-stopped
+
+  web:
+    build: { context: ., dockerfile: docker/web.Dockerfile }
+    ports: ["8080:80"]
+    depends_on: [api]
+    restart: unless-stopped
+
+  mlflow:
+    build: { context: ., dockerfile: docker/mlflow.Dockerfile }
+    volumes: [mlflow-data:/mlflow]
+    ports: ["5000:5000"]
+    restart: unless-stopped
+
+  airflow:
+    build: { context: ., dockerfile: docker/airflow.Dockerfile }
+    command: standalone
+    environment:
+      <<: *db-env
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/hydroai/dags
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: Asia/Karachi
+      # Local single-user setup: no login screen. Do not expose port 8081 to a network.
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+    volumes:
+      - ./dags:/opt/hydroai/dags:ro
+      - ./scripts:/opt/hydroai/scripts:ro
+      - ./data-engineering:/opt/hydroai/data-engineering:ro
+      - ./ai-ml:/opt/hydroai/ai-ml:ro
+      - ./data:/opt/hydroai/data
+      - ./models:/opt/hydroai/models
+      - ./outputs:/opt/hydroai/outputs
+      - airflow-home:/opt/airflow
+    ports: ["8081:8080"]
+    depends_on:
+      db: { condition: service_healthy }
+      mlflow: { condition: service_started }
+    restart: unless-stopped
+
+volumes:
+  hydro-db:
+  mlflow-data:
+  airflow-home:

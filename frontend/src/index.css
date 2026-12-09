@@ -1,0 +1,117 @@
+@import "tailwindcss";
+
+/* ------------------------------------------------------------------
+   Colour tokens. Every colour in the app (and in the charts) comes from
+   here, so light and dark mode change in one place.
+   - series-1     : model predictions / main chart series (blue)
+   - series-2     : second comparison series (orange)
+   - modelled     : badge colour for modelled / reanalysis data
+   - observed     : badge colour for measured gauge data
+   Text never uses a series colour - only the ink tokens.
+   ------------------------------------------------------------------ */
+:root {
+  color-scheme: light;
+  --surface-0: #f4f4f1;
+  --surface-1: #fcfcfb;
+  --surface-2: #efeeea;
+  --border: #e2e1dc;
+  --grid: #e7e6e1;
+  --ink-1: #0b0b0b;
+  --ink-2: #52514e;
+  --ink-3: #75736d;
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --modelled: #eda100;
+  --observed: #1baf7a;
+  --satellite: #6250d6;
+  --flood: #2a78d6;
+  --warning-bg: #fdf3dc;
+  --warning-ink: #6b4a00;
+  --danger-bg: #fbe3e2;
+  --danger-ink: #8a1f1e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --surface-0: #121211;
+    --surface-1: #1a1a19;
+    --surface-2: #232321;
+    --border: #2f2f2c;
+    --grid: #2b2b29;
+    --ink-1: #f0efec;
+    --ink-2: #c3c2b7;
+    --ink-3: #9a988f;
+    --series-1: #3987e5;
+    --series-2: #d95926;
+    --modelled: #c98500;
+    --observed: #199e70;
+    --satellite: #9085e9;
+    --flood: #3987e5;
+    --warning-bg: #3a2d0c;
+    --warning-ink: #f3d58a;
+    --danger-bg: #3d1717;
+    --danger-ink: #f3b0af;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface-0: #121211;
+  --surface-1: #1a1a19;
+  --surface-2: #232321;
+  --border: #2f2f2c;
+  --grid: #2b2b29;
+  --ink-1: #f0efec;
+  --ink-2: #c3c2b7;
+  --ink-3: #9a988f;
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --modelled: #c98500;
+  --observed: #199e70;
+  --satellite: #9085e9;
+  --flood: #3987e5;
+  --warning-bg: #3a2d0c;
+  --warning-ink: #f3d58a;
+  --danger-bg: #3d1717;
+  --danger-ink: #f3b0af;
+}
+
+/* Expose the tokens to Tailwind as classes like bg-surface-1, text-ink-2, border-line. */
+@theme inline {
+  --color-surface-0: var(--surface-0);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--border);
+  --color-ink-1: var(--ink-1);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-series-1: var(--series-1);
+  --color-modelled: var(--modelled);
+  --color-observed: var(--observed);
+  --color-satellite: var(--satellite);
+  --color-warning-bg: var(--warning-bg);
+  --color-warning-ink: var(--warning-ink);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-ink: var(--danger-ink);
+  --font-sans: "Inter", "Segoe UI", system-ui, sans-serif;
+}
+
+body {
+  background: var(--surface-0);
+  color: var(--ink-1);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular { font-variant-numeric: tabular-nums; }
+
+/* MapLibre popups follow the theme too. */
+.maplibregl-popup-content {
+  background: var(--surface-1) !important;
+  color: var(--ink-1);
+  border-radius: 8px !important;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18) !important;
+  font-size: 13px;
+}
+.maplibregl-popup-tip { border-top-color: var(--surface-1) !important; border-bottom-color: var(--surface-1) !important; }

@@ -1,0 +1,16 @@
+# Packages for the API container. Versions match the development environment, so the
+# trained model files (pickled scikit-learn / XGBoost objects) load exactly as they do locally.
+fastapi==0.166.0
+uvicorn==0.56.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+SQLAlchemy==2.1.9
+psycopg==3.3.9
+psycopg-binary==3.3.9
+python-dotenv==1.2.4
+pandas==3.1.2
+numpy==2.5.5
+scipy==1.18.1
+scikit-learn==1.9.1
+joblib==1.6.0
+xgboost==3.4.1
