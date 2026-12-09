@@ -9,6 +9,10 @@ import { Card, DataTypeBadge, ErrorBox, Loading, Note, Table } from "../componen
 import { SOURCES } from "../sources";
 import { fmtDate, fmtDateTime, fmtNumber, titleCase } from "../format";
 
+const SOURCE_NAMES = { era5: "ERA5", glofas: "GloFAS", nasa: "NASA POWER", wapda: "WAPDA" };
+const CHECK_NAMES = { completeness: "Completeness", freshness: "Freshness", range: "Range",
+  unusual_for_season: "Unusual for season" };
+
 const DATASET_NAMES = { glofas_discharge: "GloFAS discharge", era5_weather: "ERA5 weather",
                         nasa_weather: "NASA POWER weather", wapda_observed: "WAPDA observed" };
 const LAYER_NAMES ={ bronze: "Raw (Bronze)", silver: "Cleaned (Silver)", gold: "Features (Gold)", ml: "Models" };
@@ -58,8 +62,9 @@ function MonitoringPanel() {
             action={<StatusPill status={dq.overall} />}>
         <Table columns={[
           { key: "status", label: "Status", render: (r) => <StatusPill status={r.status} /> },
-          { key: "source", label: "Source", render: (r) => titleCase(r.source.replace("flow:", "flow ")) },
-          { key: "check", label: "Check", render: (r) => titleCase(r.check_name) },
+          { key: "source", label: "Source", render: (r) => SOURCE_NAMES[r.source]
+              || (r.source.startsWith("flow:") ? `Flow, ${titleCase(r.source.slice(5))}` : titleCase(r.source)) },
+          { key: "check", label: "Check", render: (r) => CHECK_NAMES[r.check_name] || titleCase(r.check_name) },
           { key: "message", label: "Result", render: (r) => <span className="text-ink-2">{r.message}</span> },
         ]} rows={dq.checks.map((c) => ({ ...c, key: `${c.source}-${c.check_name}` }))} />
       </Card>

@@ -1,203 +1,183 @@
-# HydroAI - Hydrological Intelligence for the Indus River Basin
+<div align="center">
 
-HydroAI collects open hydrological data for Pakistan's Indus River Basin, cleans it, trains
-machine-learning models that estimate **next-day river flow**, detects unusual days, and shows
-everything in a web dashboard with maps and charts.
+# 🌊 HydroAI
 
-> **Research prototype - not a validated flood-warning system.** Flow estimates are model output.
-> Do not use them for safety decisions.
+### Hydrological intelligence for Pakistan's Indus River Basin
 
-## Measured or modelled - always labelled
+Open river, weather and satellite data → cleaned, layered database → machine-learning
+next-day flow estimates and anomaly detection → web dashboard with charts and flood maps.
 
-Every value in the database, API and dashboard carries a `data_type`:
+![Python](https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18%20%2B%20PostGIS-4169E1?logo=postgresql&logoColor=white)
+![scikit-learn](https://img.shields.io/badge/scikit--learn-F7931E?logo=scikitlearn&logoColor=white)
+![MLflow](https://img.shields.io/badge/MLflow-0194E2?logo=mlflow&logoColor=white)
+![Airflow](https://img.shields.io/badge/Airflow-017CEE?logo=apacheairflow&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
+![Status](https://img.shields.io/badge/status-research%20prototype-orange)
+![License](https://img.shields.io/badge/license-MIT-green)
 
-| data_type | Meaning | Sources |
-|---|---|---|
-| `observed_gauge` | Measured at a gauge or reservoir | WAPDA (2016-03-01 to 2024-12-19) |
-| `modelled_reanalysis` | Consistent model reconstruction | GloFAS consolidated reanalysis (1997 to 2025-05-31), ERA5, NASA POWER |
-| `modelled_operational` | GloFAS values from the operational system for recent days | GloFAS (2025-06-01 onward) - forecast input only, never used to train or score models |
-| `satellite_derived` | Derived from satellite images | NOAA VIIRS 2022 flood extent |
-| `recorded_event_catalogue` | Catalogue of recorded events | GDACS flood events |
+<img src="docs/images/overview.png" alt="HydroAI dashboard overview" width="100%">
 
-## How it fits together
+</div>
 
-```text
-Open data sources ──► data/raw (Bronze, untouched + checksums) ──► PostgreSQL/PostGIS "public"
-                                                                        │
-                       build_silver.py  (clean, flag, never delete) ◄───┘
-                                │
-                     PostgreSQL "silver" ──► build_gold.py (features) ──► PostgreSQL "gold"
-                                                                                │
-         train_next_day.py (persistence, Linear Regression, Random Forest, XGBoost)
-         detect_anomalies.py (Isolation Forest)          ──► models/*.joblib + PostgreSQL "ml"
-                                                                                │
-                                          FastAPI (backend/, port 8000) ◄───────┘
-                                                    │
-                                          React dashboard (frontend/, port 5173)
+> [!WARNING]
+> **Research prototype - not a validated flood-warning system.** Flow estimates are model
+> output. Do not use them for safety decisions.
+
+## Highlights
+
+- **8 open data sources, one database.** GloFAS river discharge, ERA5 and NASA POWER weather,
+  WAPDA gauge measurements, HydroSHEDS basins and rivers, VIIRS satellite flood extent and
+  GDACS flood events, stored in PostgreSQL/PostGIS.
+- **Bronze → Silver → Gold layers.** Raw files are kept untouched with checksums. Cleaning
+  *flags* problems instead of deleting them, and model features are built only from clean
+  layers. Every layer is in the database.
+- **Measured vs modelled, always labelled.** Every value carries a `data_type`
+  (`observed_gauge`, `modelled_reanalysis`, `modelled_operational`, `satellite_derived`, ...),
+  shown as a badge in the dashboard and a field in the API.
+- **Next-day flow forecasting.** Linear Regression, Random Forest and XGBoost are compared
+  against a *"tomorrow = today"* baseline on chronological train / validation / test years.
+  Every prediction is traceable to its model version and input data.
+- **Anomaly detection.** Isolation Forest plus cleaning rules, checked against recorded flood
+  events.
+- **Production-style MLOps.** Daily scheduled refresh with retraining kept separate, MLflow
+  model registry, data-quality and model-performance monitoring, Docker Compose and GitHub
+  Actions CI.
+
+## Screenshots
+
+| River monitoring | AI forecasting |
+|:---:|:---:|
+| <img src="docs/images/rivers.png" alt="River monitoring page"> | <img src="docs/images/forecasting.png" alt="AI forecasting page"> |
+| **Flood mapping** | **Data management and monitoring** |
+| <img src="docs/images/floodmap.png" alt="Flood mapping page"> | <img src="docs/images/data.png" alt="Data management page"> |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Sources["Open data sources"]
+        A1[GloFAS discharge]
+        A2[ERA5 / NASA POWER weather]
+        A3[WAPDA gauges]
+        A4[HydroSHEDS, VIIRS, GDACS]
+    end
+
+    subgraph DB["PostgreSQL + PostGIS"]
+        B[(Bronze<br/>raw tables)]
+        S[(Silver<br/>cleaned + flagged)]
+        G[(Gold<br/>model features)]
+        M[(ml<br/>runs, predictions,<br/>anomalies, monitoring)]
+    end
+
+    Sources --> B --> S --> G
+    G --> T[Training<br/>LR · RF · XGBoost]
+    G --> I[Isolation Forest]
+    T --> M
+    I --> M
+    T --> R[MLflow registry]
+    M --> API[FastAPI]
+    G --> API
+    API --> UI[React dashboard<br/>Plotly · MapLibre]
+
+    O[Airflow / Task Scheduler] -.daily.-> Sources
+    O -.weekly retrain.-> T
 ```
 
-## Requirements
+## Results
 
-- Windows 10/11 (the scripts are PowerShell; the Python code also runs elsewhere)
-- Python 3.12 or newer (developed on 3.14)
-- PostgreSQL 18 with the PostGIS extension (Stack Builder or the PostGIS bundle installer)
-- Node.js 20 or newer
-- About 1 GB of disk space for raw data
+Test years were never used for training or model selection. Skill is the RMSE improvement over
+the *"tomorrow = today"* persistence baseline.
 
-## First-time setup
+| Site | Target data | Best model | Skill vs persistence |
+|---|---|---|---:|
+| Indus at Kalabagh | GloFAS reanalysis, 2020 - May 2025 | Random Forest | **+29.4 %** |
+| Indus at Sukkur | GloFAS reanalysis, 2020 - May 2025 | Linear Regression | **+62.5 %** |
+| Tarbela inflow | WAPDA **measured**, 2022 - 2024 | XGBoost | **+21.0 %** |
 
-Run everything from the `HydroAI` folder.
+On recent **operational** GloFAS input, which the models never trained on, measured skill is lower:
+Kalabagh +16 % and Sukkur +60 %. Sudden flood peaks are still predicted about a day late.
+
+## Tech stack
+
+| Layer | Tools |
+|---|---|
+| Data engineering | Python, pandas, GeoPandas, SQLAlchemy |
+| Database | PostgreSQL 18, PostGIS 3.7 |
+| Machine learning | scikit-learn, XGBoost, MLflow |
+| Backend | FastAPI, Pydantic |
+| Frontend | React 19, Vite, Tailwind CSS 4, Plotly, MapLibre GL |
+| Automation | Apache Airflow 3, Windows Task Scheduler |
+| DevOps | Docker Compose, nginx, GitHub Actions |
+
+## Quick start
 
 ```powershell
-# 1. Python environment
+git clone https://github.com/<your-account>/hydroai.git
+cd hydroai
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-
-# 2. Settings: copy the example and set your PostgreSQL password
-Copy-Item .env.example .env
-notepad .env
-
-# 3. Dashboard packages
+Copy-Item .env.example .env          # then set your PostgreSQL password in .env
 cd frontend; npm install; cd ..
 ```
 
-### Build the data (first time, about 30-60 minutes)
-
-The Open-Meteo API limits requests per hour. The weather downloads skip files already saved,
-so if a limit is reached, wait and run the same command again.
-
-```powershell
-$py = ".\.venv\Scripts\python.exe"
-# Downloads (raw / Bronze)
-& $py data-engineering/ingestion/fetch_glofas_discharge.py --product consolidated   # 1997 - May 2025
-& $py data-engineering/ingestion/fetch_glofas_discharge.py --product operational    # Jun 2025 - yesterday
-& $py data-engineering/ingestion/fetch_openmeteo_weather.py                         # ERA5, 12 points
-& $py data-engineering/ingestion/fetch_nasa_power.py                                # NASA POWER, 12 points
-& $py data-engineering/ingestion/fetch_open_files.py                                # WAPDA, HydroSHEDS, VIIRS, GDACS
-
-# Load into PostgreSQL (creates the "hydro" database and PostGIS tables)
-& $py data-engineering/ingestion/load_discharge_to_db.py
-& $py data-engineering/ingestion/load_weather_to_db.py
-& $py data-engineering/ingestion/load_nasa_power_to_db.py
-& $py data-engineering/ingestion/load_wapda_to_db.py
-& $py data-engineering/ingestion/load_hydrosheds_to_db.py
-& $py data-engineering/ingestion/load_flood_data_to_db.py
-
-# Clean, build features, train, detect anomalies
-& $py scripts/run_pipeline.py --no-download --retrain
-```
-
-## Daily use
+The data itself is **not** stored in Git. It's downloaded from the original providers. To
+build it once (about 30-60 minutes) and run the platform, follow the
+**[Setup and Operations Guide](docs/GUIDE.md)**:
 
 ```powershell
-.\scripts\start_dev.ps1            # checks prerequisites, starts API + dashboard, opens the browser
+.\scripts\start_dev.ps1              # API + dashboard on your machine
+docker compose up -d --build         # or: everything in Docker (dashboard on :8080)
 ```
 
-- Dashboard: <http://localhost:5173>
-- API documentation (try every endpoint): <http://localhost:8000/docs>
-
-If port 8000 is used by another program, `start_dev.ps1` picks the next free port and points
-the dashboard at it.
-
-### Refresh the data
-
-```powershell
-.\.venv\Scripts\python.exe scripts/run_pipeline.py             # download recent data, rebuild layers
-.\.venv\Scripts\python.exe scripts/run_pipeline.py --retrain   # ...and retrain models (new version)
-```
-
-Routine refreshes and retraining are separate on purpose. Each run is logged in
-`outputs/pipeline_runs/` and shown on the dashboard's Data Management page. The run stops at
-the first failed step, so no layer is ever built from broken input.
-
-## Tests
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest tests -v
-```
-
-The tests use the real database, so PostgreSQL must be running and the data built. They check
-the API endpoints, that the API's forecast equals running the model file directly, that no
-score uses GloFAS operational values, and that failures (database down, missing model file,
-bad input) give clear error messages.
-
-## API (all under `/api/v1`)
-
-| Endpoint | Returns |
-|---|---|
-| `GET /stations` | River sites, measured (WAPDA) and modelled (GloFAS) |
-| `GET /observations?site_id=` | Daily flow or reservoir level, with quality flags and data type per value |
-| `GET /rainfall?site_id=` or `?point_id=` | Daily rain for a catchment average or one weather point (ERA5 / NASA) |
-| `GET /predictions?site_id=` | Stored next-day predictions on the test years, next to actual values |
-| `POST /predictions/discharge` | Runs the site's selected model now; returns model version and data types |
-| `GET /models?site_id=` | Trained models with validation and test scores |
-| `GET /anomalies` | Unusual days: cleaning rules and Isolation Forest, with flood comparison |
-| `GET /flood-maps`, `/catchments`, `/rivers` | GeoJSON map layers |
-| `GET /pipeline/status`, `/pipeline/history`, `/quality/summary` | Data freshness, run history, data quality |
-| `GET /health` | Database, model files and data freshness, with plain-language problems |
+| Service | Local | Docker |
+|---|---|---|
+| Dashboard | http://localhost:5173 | http://localhost:8080 |
+| API docs | http://localhost:8000/docs | http://localhost:8800/docs |
+| MLflow | - | http://localhost:5000 |
+| Airflow | - | http://localhost:8081 |
 
 ## Project structure
 
 ```text
-HydroAI/
-├── backend/app/            FastAPI: main.py, api/ (routes), services/ (queries, models), schemas/
-├── frontend/               React + Vite + Tailwind dashboard (Plotly charts, MapLibre map)
-├── data-engineering/
-│   ├── ingestion/          fetch_* (download) and load_* (into PostgreSQL) scripts
-│   ├── validation/         check_discharge_data.py
-│   ├── transformation/     build_silver.py  (cleaning and flags)
-│   └── feature_engineering/build_gold.py    (model inputs)
-├── ai-ml/
-│   ├── forecasting/        train_next_day.py
-│   └── anomaly_detection/  detect_anomalies.py
-├── scripts/                run_pipeline.py, start_dev.ps1
-├── data/                   raw/ (Bronze), processed/ (Silver files), gold/   - not in Git
-├── models/                 trained models (.joblib + .json metadata)        - not in Git
-├── outputs/                metrics, figures, quality reports, pipeline logs - not in Git
-├── tests/                  API and integration tests
-└── docs/problem_statement.md
+├── backend/              FastAPI app: routes, services, schemas
+├── frontend/             React dashboard
+├── data-engineering/     ingestion → validation → Silver → Gold features
+├── ai-ml/                forecasting, anomaly detection, MLflow tracking, monitoring
+├── dags/                 Airflow DAGs (daily refresh, weekly retrain)
+├── docker/               Dockerfiles, nginx config
+├── scripts/              pipeline runner, dev launcher, scheduler, Docker DB init
+├── tests/                unit, API and integration tests (pytest)
+└── docs/                 guide, problem statement, screenshots
 ```
 
-## Model results (version 20261209T0434, test years never used for training)
+## Data sources
 
-| Site | Target | Best model | Better than "tomorrow = today" (RMSE) |
-|---|---|---|---|
-| Kalabagh | GloFAS reanalysis, 2020 - May 2025 | Random Forest | +29.4 % |
-| Sukkur | GloFAS reanalysis, 2020 - May 2025 | Linear Regression | +62.5 % (uses Kalabagh's flow upstream) |
-| Tarbela | WAPDA measured inflow, 2022-2024 | XGBoost | +21.0 % |
+| Dataset | Type in HydroAI | Terms |
+|---|---|---|
+| Copernicus GloFAS v4 (via Open-Meteo) | modelled reanalysis / operational | check provider terms |
+| ECMWF ERA5 (via Open-Meteo) | modelled reanalysis | check provider terms |
+| NASA POWER (MERRA-2) | modelled reanalysis | check provider terms |
+| WAPDA River Flows and Levels | observed gauge | published openly, cite WAPDA |
+| HydroSHEDS HydroBASINS / HydroRIVERS | derived geospatial | free with attribution |
+| NOAA VIIRS flood extent 2022 (HDX) | satellite derived, not field validated | CC BY-SA |
+| GDACS flood events | event catalogue | free with attribution |
+| OpenStreetMap tiles | basemap | © OpenStreetMap contributors |
 
-Sudden flood peaks are still predicted late or too low.
+## Limitations
 
-## Data sources and licences
+- WAPDA measurements available online end on **2024-12-19**.
+- ERA5 weather is published about **5 days late**, so the latest forecast starts behind today.
+- Tarbela has only about five years of measured training data.
+- The 2022 satellite flood extent is not field validated, and GDACS events cover all of
+  Pakistan, so the anomaly-to-flood comparison is a rough check.
 
-| Dataset | Licence / terms |
-|---|---|
-| Copernicus GloFAS v4 (via Open-Meteo Flood API) | Not recorded at download - check the provider's terms |
-| ECMWF ERA5 (via Open-Meteo Historical Weather API) | Not recorded at download - check the provider's terms |
-| NASA POWER (MERRA-2 based) | Not recorded at download - check the provider's terms |
-| WAPDA River Flows and Levels | Published openly; no licence stated - cite WAPDA |
-| HydroSHEDS HydroBASINS / HydroRIVERS | Free use with attribution |
-| NOAA VIIRS flood extent 2022 (via HDX) | CC BY-SA |
-| GDACS flood events | Free use with attribution |
-| Map tiles: OpenStreetMap | © OpenStreetMap contributors; free tile server is for light use only - set `VITE_BASEMAP_TILES` in `frontend/.env` for a public site |
+See the [guide](docs/GUIDE.md#known-limitations) for the full list, and
+[docs/problem_statement.md](docs/problem_statement.md) for the research questions.
 
-## Known limitations
+## License
 
-- **WAPDA measurements end on 2024-12-19.** The WAPDA website links no newer workbook.
-- **ERA5 is published about 5 days late**, so the latest forecast starts about 5 days behind
-  today. A live system would need weather forecasts.
-- **Model accuracy on GloFAS operational input has not been measured.** The models were scored on
-  the reanalysis only.
-- **Tarbela has about 5 years of training data.**
-- **The 2022 flood extent is "Not yet field validated"**, according to its publisher.
-- **GDACS events cover all of Pakistan**, so the anomaly comparison with floods is a rough check.
-
-## Troubleshooting
-
-| Problem | Fix |
-|---|---|
-| Dashboard: "HydroAI API not reachable" | Start with `scripts\start_dev.ps1`. Another program on port 8000 can also cause this |
-| Dashboard: "Database unavailable" | Start the PostgreSQL service and check `POSTGRES_PASSWORD` in `.env` |
-| `/health` lists a missing model file | `python ai-ml/forecasting/train_next_day.py` |
-| Open-Meteo "limit exceeded" | Wait an hour and rerun; finished files are skipped |
-| HydroSHEDS download resets | `fetch_open_files.py` falls back to `curl.exe` automatically |
+The code is released under the [MIT License](LICENSE). The datasets are **not** included and
+remain under their providers' own terms (see [Data sources](#data-sources)).

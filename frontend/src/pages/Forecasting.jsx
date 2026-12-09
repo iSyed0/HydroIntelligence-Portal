@@ -124,7 +124,8 @@ function ForecastPanel({ station }) {
             )}
             {f.input_data_type === "modelled_operational" && (
               <Note>Today's flow is a GloFAS <strong>operational</strong> value. The model was trained on the
-                consolidated reanalysis, so its accuracy on operational input has not been measured.</Note>
+                consolidated reanalysis. Its accuracy on operational input is measured by the monitoring on
+                the Data Management page, and is lower than on the reanalysis test years.</Note>
             )}
             {f.within_training_period && (
               <Note tone="warning">The model saw this date while training (up to {fmtDate(f.model.trained_until)}),

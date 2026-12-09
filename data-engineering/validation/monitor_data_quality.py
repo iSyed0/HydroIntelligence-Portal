@@ -80,7 +80,7 @@ def run_checks(connection) -> list[dict]:
             add(source, "freshness", "fail", None, "No data at all.")
         else:
             status = "ok" if age <= delay else "warning" if age <= 3 * delay else "fail"
-            add(source, "freshness", status, age, f"Newest day {last} is {age} days old (normal delay up to {delay} days).")
+            add(source, "freshness", status, age, f"Newest day {last} is {age} day{'' if age == 1 else 's'} old (normal delay up to {delay} days).")
 
         since = last - pd.Timedelta(days=RECENT_DAYS) if last else today
         total, missing = connection.execute(text(f"""
