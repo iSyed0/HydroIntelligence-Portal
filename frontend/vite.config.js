@@ -9,7 +9,7 @@ const API = process.env.VITE_API_TARGET || "http://localhost:8000";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  // The chart (Plotly) and map (MapLibre) libraries are ~1 MB each; they load only on
+  // The chart (Plotly) and map (Mapbox GL) libraries are ~1 MB each; they load only on
   // the pages that need them, so the default 500 kB warning is raised.
   build: { chunkSizeWarningLimit: 1300 },
   server: {

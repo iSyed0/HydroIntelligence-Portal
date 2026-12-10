@@ -55,9 +55,10 @@ Run everything from the `HydroAI` folder.
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-# 2. Settings: copy the example and set your PostgreSQL password
+# 2. Settings: copy the examples; set your PostgreSQL password and your Mapbox public token (pk.)
 Copy-Item .env.example .env
-notepad .env
+Copy-Item frontend\.env.example frontend\.env
+notepad .env; notepad frontend\.env
 
 # 3. Dashboard packages
 cd frontend; npm install; cd ..
@@ -202,7 +203,7 @@ bad input) give clear error messages.
 ```text
 HydroAI/
 ├── backend/app/            FastAPI: main.py, api/ (routes), services/ (queries, models), schemas/
-├── frontend/               React + Vite + Tailwind dashboard (Plotly charts, MapLibre map)
+├── frontend/               React + Vite + Tailwind dashboard (Plotly charts, Mapbox GL JS maps)
 ├── data-engineering/
 │   ├── ingestion/          fetch_* (download) and load_* (into PostgreSQL) scripts
 │   ├── validation/         check_discharge_data.py
@@ -240,7 +241,7 @@ Sudden flood peaks are still predicted late or too low.
 | HydroSHEDS HydroBASINS / HydroRIVERS | Free use with attribution |
 | NOAA VIIRS flood extent 2022 (via HDX) | CC BY-SA |
 | GDACS flood events | Free use with attribution |
-| Basemap: OpenFreeMap (OpenStreetMap data) | © OpenStreetMap contributors (ODbL); free, no key. Change with `VITE_BASEMAP_STYLE` or `VITE_BASEMAP_TILES` in `frontend/.env` |
+| Basemaps: Mapbox (dark, streets, terrain, satellite, 3D) | Mapbox terms of service; © Mapbox © OpenStreetMap, imagery © its providers. Needs a free Mapbox public token: `VITE_MAPBOX_TOKEN` in `frontend/.env` and `.env` |
 | OCHA COD-AB Pakistan boundaries | CC BY-IGO. Jammu and Kashmir is a separate disputed area, as published |
 | ALHASAN Systems union councils | CC0; community-compiled, not official |
 

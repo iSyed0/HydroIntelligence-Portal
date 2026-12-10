@@ -15,8 +15,9 @@ import { api } from "../api";
 import { useApi } from "../useApi";
 import Chart, { readColors, useColors } from "../components/Chart.jsx";
 import { ApiStatus, Clock, GROUPS, ICONS, Icon, Logo, TOOL_LINKS } from "../components/Layout.jsx";
-import { ALERT_COLORS, INDUS_BOUNDS, RIVER_COLOR, createMap, maplibregl, pointerOn, popupContent } from "../components/mapStyle.js";
-import { BOUNDARY_DEFAULTS, BOUNDARY_LEVELS, BOUNDARY_NOTE, addBoundaryLayers, syncBoundaries } from "../components/boundaries.js";
+import { ALERT_COLORS, INDUS_BOUNDS, RIVER_COLOR, BASEMAPS, createMap, mapboxgl, pointerOn, popupContent, setBasemap, setTerrain, styleReady } from "../components/mapStyle.js";
+import BasemapPicker, { useBasemap } from "../components/BasemapPicker.jsx";
+import { BOUNDARY_DEFAULTS, BOUNDARY_LEVELS, BOUNDARY_NOTE, addBoundaryLayers, bindBoundaryPopup, syncBoundaries } from "../components/boundaries.js";
 import { DataTypeBadge, ErrorBox, Loading, Sparkline, StatusPill } from "../components/ui.jsx";
 import { ALGORITHM_NAMES, addDays, fmtDate, fmtDateTime, fmtNumber, fmtPercent, titleCase } from "../format";
 import { TYPE_LABELS, dashFor, splitByType } from "../series";
@@ -75,6 +76,8 @@ function Hud({ stations }) {
   const [layers, setLayers] = useState(Object.fromEntries(MAP_LAYERS.map((l) => [l.id, l.id !== "catchments"])));
   const [bounds, setBounds] = useState(BOUNDARY_DEFAULTS);
   const [mapInfo, setMapInfo] = useState(null);
+  const [stylesOpen, setStylesOpen] = useState(false);
+  const style = useBasemap();
   const flyRef = useRef(null);
 
   const series = useAllSeries(stations);
@@ -90,7 +93,7 @@ function Hud({ stations }) {
   useEffect(() => {
     const onKey = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "\\") { e.preventDefault(); setFocus((f) => !f); }
-      if (e.key === "Escape") setBriefing(false);
+      if (e.key === "Escape") { setBriefing(false); setStylesOpen(false); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -128,6 +131,7 @@ function Hud({ stations }) {
   return (
     <div className="fixed inset-0 overflow-hidden bg-surface-0">
       <BasinMap stations={stations} padding={padding} layers={layers} bounds={bounds} selected={selected}
+                basemap={style.basemap} terrain={style.terrain}
                 onSelect={(id) => selectSite(id, { fromMap: true })} onLoaded={setMapInfo} flyRef={flyRef} />
 
       {/* ---- top bar ---- */}
@@ -213,9 +217,25 @@ function Hud({ stations }) {
         <MapButton label="Zoom out" onClick={() => flyRef.current?.("zoom-out")}>−</MapButton>
         <MapButton label="Zoom in" onClick={() => flyRef.current?.("zoom-in")}>+</MapButton>
         <MapButton label="Whole basin" onClick={() => { setSelected(null); flyRef.current?.("basin"); }}>⌂</MapButton>
+        <button type="button" onClick={() => setStylesOpen((o) => !o)} aria-expanded={stylesOpen} title="Map style: dark, streets, terrain, satellite, 3D"
+                className={`ml-1 rounded-lg px-2 py-1 text-[11.5px] font-medium ${stylesOpen ? "bg-accent-soft text-accent" : "text-ink-1 hover:bg-surface-3"}`}>
+          Map: {BASEMAPS.find((b) => b.id === style.basemap)?.label}{style.terrain ? " · 3D" : ""}
+        </button>
         <span className="mx-1.5 hidden h-4 w-px bg-line-strong sm:block" aria-hidden="true" />
         <span className="hidden pr-2 text-ink-3 sm:block">Research prototype · not a flood-warning system</span>
       </div>
+
+      {stylesOpen && (
+        <div className="hud-panel absolute bottom-16 left-1/2 w-[min(400px,calc(100vw-32px))] -translate-x-1/2 p-3" role="dialog" aria-label="Map style">
+          <div className="mb-2 flex items-center justify-between">
+            <p className="label-caps">Map style</p>
+            <button type="button" onClick={() => setStylesOpen(false)} aria-label="Close map styles"
+                    className="rounded-md px-1.5 text-ink-2 hover:bg-surface-2 hover:text-ink-1">×</button>
+          </div>
+          <BasemapPicker {...style} />
+          <p className="mt-1.5 text-[10.5px] text-ink-3">Basemap © Mapbox © OpenStreetMap; satellite imagery © its providers (see the map credits). Labels in English.</p>
+        </div>
+      )}
 
       {briefing && (
         <Briefing onClose={() => setBriefing(false)} models={models} monitoring={monitoring} anomalies={anomalies}
@@ -233,22 +253,62 @@ function MapButton({ label, onClick, children }) {
 }
 
 // ---------------------------------------------------------------- map
-function BasinMap({ stations, padding, layers, bounds, selected, onSelect, onLoaded, flyRef }) {
+function BasinMap({ stations, padding, layers, bounds, selected, basemap, terrain, onSelect, onLoaded, flyRef }) {
   const container = useRef(null);
   const map = useRef(null);
   const labels = useRef([]);
   const [ready, setReady] = useState(false);
+  const [styleKey, setStyleKey] = useState(0);   // goes up after every style (re)load, so the switches are re-applied
   const [error, setError] = useState(null);
   const colors = useRef(readColors()).current;
   const paddingRef = useRef(padding);
   paddingRef.current = padding;
+  const initialStyle = useRef({ basemap, terrain }).current;
 
   useEffect(() => {
-    const m = createMap({ container: container.current, bounds: INDUS_BOUNDS,
-                                              fitBoundsOptions: { padding: paddingRef.current } });
+    let m, frame, data = null, live = true;
+
+    // Our layers. Added once the data and the style are both ready, and again after every
+    // map-style change (a new style removes custom layers).
+    const addOverlays = () => {
+      if (!data || !styleReady(m) || m.getSource("sites")) return;
+      m.addSource("catchments", { type: "geojson", data: data.catchments });
+      m.addSource("rivers", { type: "geojson", data: data.rivers });
+      m.addSource("flood-extent", { type: "geojson", data: data.extent });
+      m.addSource("flood-events", { type: "geojson", data: data.events });
+      m.addSource("sites", { type: "geojson", data: data.sites });
+
+      m.addLayer({ id: "catchments", type: "line", source: "catchments",
+                   paint: { "line-color": colors.ink3, "line-opacity": 0.6, "line-dasharray": [3, 2],
+                            "line-width": ["case", ["==", ["get", "catchment_id"], "indus_basin"], 1.6, 0.9] } });
+      m.addLayer({ id: "flood-extent", type: "fill", source: "flood-extent", paint: { "fill-color": colors.flood, "fill-opacity": 0.38 } });
+      addBoundaryLayers(m, "flood-extent");   // administrative boundaries sit under flood water, rivers and sites
+      const width = ["interpolate", ["linear"], ["get", "upland_skm"], 5000, 0.7, 100000, 1.8, 800000, 3.6];
+      m.addLayer({ id: "rivers-glow", type: "line", source: "rivers",
+                   paint: { "line-color": RIVER_COLOR, "line-opacity": 0.35, "line-blur": 4, "line-width": ["*", width, 4] } });
+      m.addLayer({ id: "rivers", type: "line", source: "rivers", paint: { "line-color": RIVER_COLOR, "line-width": width } });
+      m.addLayer({ id: "flood-events", type: "circle", source: "flood-events",
+                   paint: { "circle-radius": 4.5, "circle-opacity": 0.9, "circle-stroke-width": 1, "circle-stroke-color": "#060b16",
+                            "circle-color": ["match", ["get", "alert_level"], "Red", ALERT_COLORS.Red, "Orange", ALERT_COLORS.Orange, ALERT_COLORS.Green] } });
+      const siteColor = ["match", ["get", "data_type"], "observed_gauge", colors.observed, colors.modelled];
+      m.addLayer({ id: "sites-halo", type: "circle", source: "sites",
+                   paint: { "circle-radius": 14, "circle-color": siteColor, "circle-opacity": 0.25, "circle-blur": 0.6 } });
+      m.addLayer({ id: "sites-selected", type: "circle", source: "sites", filter: ["==", ["get", "site_id"], ""],
+                   paint: { "circle-radius": 16, "circle-color": "rgba(0,0,0,0)", "circle-stroke-width": 2, "circle-stroke-color": colors.accent } });
+      m.addLayer({ id: "sites", type: "circle", source: "sites",
+                   paint: { "circle-radius": 6.5, "circle-color": "#060b16", "circle-stroke-width": 3.5, "circle-stroke-color": siteColor } });
+      setStyleKey((k) => k + 1);
+    };
+
+    try {
+      m = createMap({ container: container.current, bounds: INDUS_BOUNDS, fitBoundsOptions: { padding: paddingRef.current },
+                      basemap: initialStyle.basemap, terrain: initialStyle.terrain, onStyle: addOverlays });
+    } catch (err) {
+      setError(err);
+      return undefined;
+    }
     map.current = m;
     m.on("error", (e) => console.error("Map error:", e.error?.message || e));
-    let frame;
 
     // Camera commands used by the panels.
     flyRef.current = (target) => {
@@ -259,60 +319,37 @@ function BasinMap({ stations, padding, layers, bounds, selected, onSelect, onLoa
       if (s?.latitude != null) m.flyTo({ center: [s.longitude, s.latitude], zoom: 7.4, speed: 1.3, essential: true });
     };
 
-    m.on("load", async () => {
-      try {
-        const [floods, catchments, rivers] = await Promise.all([
-          api.floodMaps(), api.catchments(), api.rivers({ min_upland_km2: 5000 })]);
+    Promise.all([api.floodMaps(), api.catchments(), api.rivers({ min_upland_km2: 5000 })])
+      .then(([floods, catchments, rivers]) => {
+        if (!live) return;
         const byLayer = (layer) => ({ type: "FeatureCollection", features: floods.features.filter((f) => f.properties.layer === layer) });
         const sites = { type: "FeatureCollection", features: stations.filter((s) => s.latitude !== null).map((s) => ({
           type: "Feature", geometry: { type: "Point", coordinates: [s.longitude, s.latitude] }, properties: s })) };
+        data = { catchments, rivers, sites, extent: byLayer("flood_extent"), events: byLayer("flood_event") };
+        addOverlays();
 
-        m.addSource("catchments", { type: "geojson", data: catchments });
-        m.addSource("rivers", { type: "geojson", data: rivers });
-        m.addSource("flood-extent", { type: "geojson", data: byLayer("flood_extent") });
-        m.addSource("flood-events", { type: "geojson", data: byLayer("flood_event") });
-        m.addSource("sites", { type: "geojson", data: sites });
-
-        m.addLayer({ id: "catchments", type: "line", source: "catchments",
-                     paint: { "line-color": colors.ink3, "line-opacity": 0.6, "line-dasharray": [3, 2],
-                              "line-width": ["case", ["==", ["get", "catchment_id"], "indus_basin"], 1.6, 0.9] } });
-        m.addLayer({ id: "flood-extent", type: "fill", source: "flood-extent", paint: { "fill-color": colors.flood, "fill-opacity": 0.38 } });
-        addBoundaryLayers(m, "flood-extent");   // administrative boundaries sit under flood water, rivers and sites
-        const width = ["interpolate", ["linear"], ["get", "upland_skm"], 5000, 0.7, 100000, 1.8, 800000, 3.6];
-        m.addLayer({ id: "rivers-glow", type: "line", source: "rivers",
-                     paint: { "line-color": RIVER_COLOR, "line-opacity": 0.35, "line-blur": 4, "line-width": ["*", width, 4] } });
-        m.addLayer({ id: "rivers", type: "line", source: "rivers", paint: { "line-color": RIVER_COLOR, "line-width": width } });
-        m.addLayer({ id: "flood-events", type: "circle", source: "flood-events",
-                     paint: { "circle-radius": 4.5, "circle-opacity": 0.9, "circle-stroke-width": 1, "circle-stroke-color": "#060b16",
-                              "circle-color": ["match", ["get", "alert_level"], "Red", ALERT_COLORS.Red, "Orange", ALERT_COLORS.Orange, ALERT_COLORS.Green] } });
-        const siteColor = ["match", ["get", "data_type"], "observed_gauge", colors.observed, colors.modelled];
-        m.addLayer({ id: "sites-halo", type: "circle", source: "sites",
-                     paint: { "circle-radius": 14, "circle-color": siteColor, "circle-opacity": 0.25, "circle-blur": 0.6 } });
-        m.addLayer({ id: "sites-selected", type: "circle", source: "sites", filter: ["==", ["get", "site_id"], ""],
-                     paint: { "circle-radius": 16, "circle-color": "rgba(0,0,0,0)", "circle-stroke-width": 2, "circle-stroke-color": colors.accent } });
-        m.addLayer({ id: "sites", type: "circle", source: "sites",
-                     paint: { "circle-radius": 6.5, "circle-color": "#060b16", "circle-stroke-width": 3.5, "circle-stroke-color": siteColor } });
-
-        // Site names as small HTML labels (a symbol layer would need a separate font server).
+        // Site names as small HTML labels (they survive style changes and stay crisp).
         labels.current = sites.features.map((f) => {
           const el = document.createElement("div");
           el.textContent = f.properties.site_id.toUpperCase();
           const above = f.properties.site_id === "tarbela";   // Tarbela and Nowshera are close: put one label above
           el.style.cssText = "font:600 10px/1 Inter,Segoe UI,sans-serif;letter-spacing:.08em;color:#e8eef8;"
             + `text-shadow:0 0 3px #060b16,0 0 6px #060b16;pointer-events:none;${above ? "margin-bottom" : "margin-top"}:16px`;
-          new maplibregl.Marker({ element: el, anchor: above ? "bottom" : "top" }).setLngLat(f.geometry.coordinates).addTo(m);
+          new mapboxgl.Marker({ element: el, anchor: above ? "bottom" : "top" }).setLngLat(f.geometry.coordinates).addTo(m);
           return { el, type: f.properties.data_type };
         });
 
+        // Click handlers are kept by the map across style changes, so they are registered once.
         m.on("click", "sites", (e) => onSelect(e.features[0].properties.site_id));
         pointerOn(m, "sites");
         m.on("click", "flood-events", (e) => {
           const p = e.features[0].properties;
-          new maplibregl.Popup({ maxWidth: "280px" }).setLngLat(e.lngLat).setDOMContent(popupContent(p.name || "Flood event", [
+          new mapboxgl.Popup({ maxWidth: "280px" }).setLngLat(e.lngLat).setDOMContent(popupContent(p.name || "Flood event", [
             ["Dates", `${fmtDate(p.start_date)} - ${fmtDate(p.end_date)}`], ["GDACS alert", p.alert_level], ["Severity", p.severity_text]],
             p.report_url)).addTo(m);
         });
         pointerOn(m, "flood-events");
+        bindBoundaryPopup(m);
 
         // Gentle "breathing" halo on the river sites (skipped when the user prefers reduced motion).
         if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -328,16 +365,17 @@ function BasinMap({ stations, padding, layers, bounds, selected, onSelect, onLoa
           frame = requestAnimationFrame(tick);
         }
 
-        const extent = floods.features.find((f) => f.properties.layer === "flood_extent")?.properties;
-        onLoaded({ events: byLayer("flood_event").features.length, extent });
+        onLoaded({ events: data.events.features.length, extent: data.extent.features[0]?.properties });
         setReady(true);
-      } catch (err) {
-        setError(err);
-      }
-    });
-    return () => { cancelAnimationFrame(frame); flyRef.current = null; m.remove(); };
+      })
+      .catch((err) => live && setError(err));
+    return () => { live = false; cancelAnimationFrame(frame); flyRef.current = null; m.remove(); map.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stations]);
+
+  // Map style and 3D terrain (choices from the style picker).
+  useEffect(() => { if (map.current) setBasemap(map.current, basemap); }, [basemap]);
+  useEffect(() => { if (map.current) setTerrain(map.current, terrain); }, [terrain]);
 
   // Re-centre the basin in the visible area whenever panels open or close.
   useEffect(() => {
@@ -346,14 +384,14 @@ function BasinMap({ stations, padding, layers, bounds, selected, onSelect, onLoa
 
   // Administrative boundary switches (data is fetched on demand).
   useEffect(() => {
-    if (!ready) return undefined;
+    if (!ready || !map.current?.getLayer("b-national-line")) return undefined;
     return syncBoundaries(map.current, bounds, setError);
-  }, [ready, bounds]);
+  }, [ready, bounds, styleKey]);
 
   // Layer switches.
   useEffect(() => {
-    if (!ready) return;
     const m = map.current;
+    if (!ready || !m?.getLayer("sites")) return;
     const vis = (on) => (on ? "visible" : "none");
     m.setLayoutProperty("flood-events", "visibility", vis(layers.events));
     m.setLayoutProperty("flood-extent", "visibility", vis(layers.extent));
@@ -366,7 +404,7 @@ function BasinMap({ stations, padding, layers, bounds, selected, onSelect, onLoa
     m.setFilter("sites-halo", typeFilter);
     m.setFilter("sites-selected", ["all", typeFilter, ["==", ["get", "site_id"], selected || ""]]);
     labels.current.forEach(({ el, type }) => { el.style.display = types.includes(type) ? "" : "none"; });
-  }, [ready, layers, selected]);
+  }, [ready, layers, selected, styleKey]);
 
   return (
     <div className="absolute inset-0">

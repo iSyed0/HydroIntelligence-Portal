@@ -92,7 +92,7 @@ flowchart LR
     T --> R[MLflow registry]
     M --> API[FastAPI]
     G --> API
-    API --> UI[React dashboard<br/>Plotly · MapLibre]
+    API --> UI[React dashboard<br/>Plotly · Mapbox GL]
 
     O[Airflow / Task Scheduler] -.daily.-> Sources
     O -.weekly retrain.-> T
@@ -120,7 +120,7 @@ Kalabagh +16 % and Sukkur +60 %. Sudden flood peaks are still predicted about a 
 | Database | PostgreSQL 18, PostGIS 3.7 |
 | Machine learning | scikit-learn, XGBoost, MLflow |
 | Backend | FastAPI, Pydantic |
-| Frontend | React 19, Vite, Tailwind CSS 4, Plotly, MapLibre GL |
+| Frontend | React 19, Vite, Tailwind CSS 4, Plotly, Mapbox GL JS |
 | Automation | Apache Airflow 3, Windows Task Scheduler |
 | DevOps | Docker Compose, nginx, GitHub Actions |
 
@@ -131,7 +131,8 @@ git clone https://github.com/<your-account>/hydroai.git
 cd hydroai
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-Copy-Item .env.example .env          # then set your PostgreSQL password in .env
+Copy-Item .env.example .env          # then set your PostgreSQL password and Mapbox token (pk.) in .env
+Copy-Item frontend\.env.example frontend\.env   # Mapbox token again, for the dev server
 cd frontend; npm install; cd ..
 ```
 
@@ -179,7 +180,7 @@ build it once (about 30-60 minutes) and run the platform, follow the
 | GDACS flood events | event catalogue | free with attribution |
 | OCHA COD-AB Pakistan boundaries (national to tehsil) | derived geospatial; J&K shown as disputed, as published | CC BY-IGO |
 | ALHASAN Systems union councils | community-compiled, **not official** | CC0 |
-| OpenFreeMap basemap (English labels) | basemap | © OpenStreetMap contributors (ODbL) |
+| Mapbox basemaps: dark, streets, terrain, satellite, 3D (English labels) | basemap | Mapbox terms; © Mapbox © OpenStreetMap; needs a free public token |
 
 ## Limitations
 

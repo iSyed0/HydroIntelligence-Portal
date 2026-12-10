@@ -86,10 +86,10 @@ export const SOURCES = [
   },
   {
     name: "Basemap",
-    provider: "OpenFreeMap (OpenMapTiles schema), map data © OpenStreetMap contributors",
-    used: "Background map with English place names (no API key)",
+    provider: "Mapbox (dark, streets, terrain, satellite and 3D styles); map data © Mapbox © OpenStreetMap contributors",
+    used: "Background maps with English place names, satellite imagery and 3D terrain (Mapbox public token)",
     dataType: "derived_geospatial",
-    licence: "OpenStreetMap data: ODbL; attribution shown on the map",
-    link: "https://openfreemap.org",
+    licence: "Mapbox terms of service; OpenStreetMap data ODbL; imagery credits shown on the map",
+    link: "https://www.mapbox.com/",
   },
 ];

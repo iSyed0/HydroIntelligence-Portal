@@ -1,11 +1,12 @@
-// Page 4 - Flood Mapping: interactive MapLibre map with the 2022 satellite flood extent,
+// Page 4 - Flood Mapping: interactive Mapbox map (style picker: dark, streets, terrain, satellite, 3D) with the 2022 satellite flood extent,
 // recorded flood events, catchments, rivers and river sites. Click anything for details.
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { readColors } from "../components/Chart.jsx";
 import { PageTitle } from "../components/Layout.jsx";
-import { ALERT_COLORS, INDUS_BOUNDS, RIVER_COLOR, createMap, maplibregl, pointerOn, popupContent } from "../components/mapStyle.js";
-import { BOUNDARY_DEFAULTS, BOUNDARY_LEVELS, BOUNDARY_NOTE, addBoundaryLayers, syncBoundaries } from "../components/boundaries.js";
+import { ALERT_COLORS, INDUS_BOUNDS, RIVER_COLOR, createMap, mapboxgl, pointerOn, popupContent, setBasemap, setTerrain, styleReady } from "../components/mapStyle.js";
+import BasemapPicker, { useBasemap } from "../components/BasemapPicker.jsx";
+import { BOUNDARY_DEFAULTS, BOUNDARY_LEVELS, BOUNDARY_NOTE, addBoundaryLayers, bindBoundaryPopup, syncBoundaries } from "../components/boundaries.js";
 import { Card, ErrorBox, Loading, Note } from "../components/ui.jsx";
 import { fmtDate, fmtNumber, titleCase } from "../format";
 
@@ -22,57 +23,73 @@ export default function FloodMapping() {
   const map = useRef(null);
   const [visible, setVisible] = useState(Object.fromEntries(LAYERS.map((l) => [l.id, l.id !== "catchments"])));
   const [status, setStatus] = useState({ loading: true, error: null, extent: null, events: 0 });
+  const [styleKey, setStyleKey] = useState(0);   // goes up after every style (re)load, so the switches are re-applied
   const colors = useRef(readColors()).current;
   const [bounds, setBounds] = useState(BOUNDARY_DEFAULTS);
+  const style = useBasemap();
+  const initialStyle = useRef({ basemap: style.basemap, terrain: style.terrain }).current;
 
   useEffect(() => {
-    const m = createMap({ container: container.current, bounds: INDUS_BOUNDS });
+    let m, data = null, live = true;
+
+    // Our layers: added once the data and the style are both ready, and again after every style change.
+    const addOverlays = () => {
+      if (!data || !styleReady(m) || m.getSource("stations")) return;
+      m.addSource("catchments", { type: "geojson", data: data.catchments });
+      m.addSource("rivers", { type: "geojson", data: data.rivers });
+      m.addSource("flood-extent", { type: "geojson", data: data.extent });
+      m.addSource("flood-events", { type: "geojson", data: data.events });
+      m.addSource("stations", { type: "geojson", data: data.sites });
+
+      m.addLayer({ id: "catchments", type: "line", source: "catchments",
+                   paint: { "line-color": colors.ink2, "line-width": ["case", ["==", ["get", "catchment_id"], "indus_basin"], 2, 1.2],
+                            "line-dasharray": [3, 2] } });
+      m.addLayer({ id: "flood-extent", type: "fill", source: "flood-extent",
+                   paint: { "fill-color": colors.flood, "fill-opacity": 0.55 } });
+      addBoundaryLayers(m, "flood-extent");
+      m.addLayer({ id: "rivers", type: "line", source: "rivers",
+                   paint: { "line-color": RIVER_COLOR,
+                            "line-width": ["interpolate", ["linear"], ["get", "upland_skm"], 5000, 0.8, 100000, 2, 800000, 4] } });
+      m.addLayer({ id: "flood-events", type: "circle", source: "flood-events",
+                   paint: { "circle-radius": 7, "circle-stroke-width": 2, "circle-stroke-color": colors.surface,
+                            "circle-color": ["match", ["get", "alert_level"], "Red", ALERT_COLORS.Red,
+                                             "Orange", ALERT_COLORS.Orange, ALERT_COLORS.Green] } });
+      // River sites are RINGS (event points are solid dots), so an amber modelled site is never
+      // mistaken for a GDACS "Orange" alert.
+      m.addLayer({ id: "stations", type: "circle", source: "stations",
+                   paint: { "circle-radius": 7, "circle-color": colors.surface, "circle-stroke-width": 4,
+                            "circle-stroke-color": ["match", ["get", "data_type"], "observed_gauge", colors.observed, colors.modelled] } });
+      setStyleKey((k) => k + 1);
+    };
+
+    try {
+      m = createMap({ container: container.current, bounds: INDUS_BOUNDS, ...initialStyle, onStyle: addOverlays });
+    } catch (error) {
+      setStatus({ loading: false, error, extent: null, events: 0 });
+      return undefined;
+    }
     map.current = m;
-    m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-    m.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
+    m.addControl(new mapboxgl.NavigationControl({ visualizePitch: true }), "top-right");
+    m.addControl(new mapboxgl.ScaleControl({ unit: "metric" }), "bottom-left");
     m.on("error", (e) => console.error("Map error:", e.error?.message || e));
 
-    m.on("load", async () => {
-      try {
-        const [floods, catchments, rivers, stations] = await Promise.all([
-          api.floodMaps(), api.catchments(), api.rivers({ min_upland_km2: 5000 }), api.stations()]);
+    Promise.all([api.floodMaps(), api.catchments(), api.rivers({ min_upland_km2: 5000 }), api.stations()])
+      .then(([floods, catchments, rivers, stations]) => {
+        if (!live) return;
         const byLayer = (layer) => ({ type: "FeatureCollection",
                                       features: floods.features.filter((f) => f.properties.layer === layer) });
         const sites = { type: "FeatureCollection", features: stations.filter((s) => s.latitude !== null).map((s) => ({
           type: "Feature", geometry: { type: "Point", coordinates: [s.longitude, s.latitude] }, properties: s })) };
+        data = { catchments, rivers, sites, extent: byLayer("flood_extent"), events: byLayer("flood_event") };
+        addOverlays();
 
-        m.addSource("catchments", { type: "geojson", data: catchments });
-        m.addSource("rivers", { type: "geojson", data: rivers });
-        m.addSource("flood-extent", { type: "geojson", data: byLayer("flood_extent") });
-        m.addSource("flood-events", { type: "geojson", data: byLayer("flood_event") });
-        m.addSource("stations", { type: "geojson", data: sites });
-
-        m.addLayer({ id: "catchments", type: "line", source: "catchments",
-                     paint: { "line-color": colors.ink2, "line-width": ["case", ["==", ["get", "catchment_id"], "indus_basin"], 2, 1.2],
-                              "line-dasharray": [3, 2] } });
-        m.addLayer({ id: "flood-extent", type: "fill", source: "flood-extent",
-                     paint: { "fill-color": colors.flood, "fill-opacity": 0.55 } });
-        addBoundaryLayers(m, "flood-extent");
-        m.addLayer({ id: "rivers", type: "line", source: "rivers",
-                     paint: { "line-color": RIVER_COLOR,
-                              "line-width": ["interpolate", ["linear"], ["get", "upland_skm"], 5000, 0.8, 100000, 2, 800000, 4] } });
-        m.addLayer({ id: "flood-events", type: "circle", source: "flood-events",
-                     paint: { "circle-radius": 7, "circle-stroke-width": 2, "circle-stroke-color": colors.surface,
-                              "circle-color": ["match", ["get", "alert_level"], "Red", ALERT_COLORS.Red,
-                                               "Orange", ALERT_COLORS.Orange, ALERT_COLORS.Green] } });
-        // River sites are RINGS (event points are solid dots), so an amber modelled site is never
-        // mistaken for a GDACS "Orange" alert.
-        m.addLayer({ id: "stations", type: "circle", source: "stations",
-                     paint: { "circle-radius": 7, "circle-color": colors.surface, "circle-stroke-width": 4,
-                              "circle-stroke-color": ["match", ["get", "data_type"], "observed_gauge", colors.observed, colors.modelled] } });
-
+        // Click handlers stay on the map across style changes, so they are registered once.
         const popup = (layer, build) => {
           m.on("click", layer, (e) => {
             const f = e.features[0];
-            new maplibregl.Popup({ maxWidth: "300px" }).setLngLat(e.lngLat).setDOMContent(build(f.properties)).addTo(m);
+            new mapboxgl.Popup({ maxWidth: "300px" }).setLngLat(e.lngLat).setDOMContent(build(f.properties)).addTo(m);
           });
           pointerOn(m, layer);
-
         };
         popup("stations", (p) => popupContent(p.name, [
           ["Data", p.data_type === "observed_gauge" ? "Measured (WAPDA)" : "Modelled (GloFAS grid point)"],
@@ -89,28 +106,31 @@ export default function FloodMapping() {
           ["Validation", p.validation_status], ["Licence", p.licence]]));
         popup("catchments", (p) => popupContent(titleCase(p.catchment_id), [
           ["Area", `${fmtNumber(p.area_km2)} km²`], ["Sub-basins", p.subbasin_count]]));
+        bindBoundaryPopup(m);
 
-        const extent = floods.features.find((f) => f.properties.layer === "flood_extent")?.properties;
-        setStatus({ loading: false, error: null, extent, events: byLayer("flood_event").features.length });
-      } catch (error) {
-        setStatus({ loading: false, error, extent: null, events: 0 });
-      }
-    });
-    return () => m.remove();
+        setStatus({ loading: false, error: null, extent: data.extent.features[0]?.properties, events: data.events.features.length });
+      })
+      .catch((error) => live && setStatus({ loading: false, error, extent: null, events: 0 }));
+    return () => { live = false; m.remove(); map.current = null; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [colors]);
+
+  // Map style and 3D terrain.
+  useEffect(() => { if (map.current) setBasemap(map.current, style.basemap); }, [style.basemap]);
+  useEffect(() => { if (map.current) setTerrain(map.current, style.terrain); }, [style.terrain]);
 
   // Administrative boundaries (fetched on demand).
   useEffect(() => {
-    if (!map.current || status.loading) return undefined;
+    if (status.loading || !map.current?.getLayer("b-national-line")) return undefined;
     return syncBoundaries(map.current, bounds, (error) => setStatus((s) => ({ ...s, error })));
-  }, [bounds, status.loading]);
+  }, [bounds, status.loading, styleKey]);
 
   // Show / hide layers when the checkboxes change.
   useEffect(() => {
     const m = map.current;
     if (!m || status.loading) return;
     LAYERS.forEach(({ id }) => m.getLayer(id) && m.setLayoutProperty(id, "visibility", visible[id] ? "visible" : "none"));
-  }, [visible, status.loading]);
+  }, [visible, status.loading, styleKey]);
 
   const swatch = (kind) => {
     if (kind === "fill") return <span className="h-3.5 w-3.5 rounded-sm" style={{ background: colors.flood, opacity: 0.7 }} />;
@@ -135,6 +155,9 @@ export default function FloodMapping() {
         </div>
         <div className="space-y-6">
           <ErrorBox error={status.error} />
+          <Card title="Map style" subtitle="Basemap © Mapbox © OpenStreetMap · English labels">
+            <BasemapPicker {...style} />
+          </Card>
           <Card title="Layers">
             <div className="space-y-2.5">
               {LAYERS.map((l) => (

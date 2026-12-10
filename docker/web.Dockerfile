@@ -5,8 +5,7 @@ WORKDIR /web
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
-ARG VITE_BASEMAP_TILES=""
-ARG VITE_BASEMAP_ATTRIBUTION=""
+ARG VITE_MAPBOX_TOKEN=""
 RUN npm run build
 
 FROM nginx:stable-alpine

@@ -49,7 +49,11 @@ services:
     restart: unless-stopped
 
   web:
-    build: { context: ., dockerfile: docker/web.Dockerfile }
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      args:
+        VITE_MAPBOX_TOKEN: ${VITE_MAPBOX_TOKEN:-}   # public Mapbox token from .env (ends up in the browser bundle)
     ports: ["8080:80"]
     depends_on: [api]
     restart: unless-stopped
