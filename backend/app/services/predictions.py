@@ -79,6 +79,22 @@ def load_model(model_file: str):
     return joblib.load(path)
 
 
+def preload_production_models(connection: Connection) -> list[str]:
+    """Load every site's selected model into memory at startup, so the first forecast is not slow."""
+    rows = connection.execute(text("""
+        SELECT site_id, model_file FROM ml.model_runs m
+        WHERE selected AND model_version = (SELECT MAX(model_version) FROM ml.model_runs WHERE site_id = m.site_id)
+        ORDER BY site_id""")).mappings().all()
+    loaded = []
+    for row in rows:
+        try:
+            load_model(row["model_file"])
+            loaded.append(row["site_id"])
+        except ServiceUnavailableError:
+            pass   # reported by the health check
+    return loaded
+
+
 def predict_discharge(connection: Connection, site_id: str, based_on_date: date | None) -> dict:
     model = find_model(connection, site_id)
     if not SAFE_NAME.match(site_id):

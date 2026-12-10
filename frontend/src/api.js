@@ -60,6 +60,7 @@ export const api = {
   floodMaps: (params) => request("/api/v1/flood-maps", { params }),
   catchments: (params) => request("/api/v1/catchments", { params }),
   rivers: (params) => request("/api/v1/rivers", { params }),
+  boundaries: (params) => request("/api/v1/boundaries", { params }),
   pipelineStatus: () => request("/api/v1/pipeline/status"),
   pipelineHistory: () => request("/api/v1/pipeline/history"),
   quality: () => request("/api/v1/quality/summary"),

@@ -118,3 +118,20 @@ def test_anomalies_and_maps_and_status():
     status = client.get("/api/v1/pipeline/status").json()
     assert status["database_ok"] and status["latest_model_version"]
     assert {t["layer"] for t in status["tables"]} == {"bronze", "silver", "gold", "ml"}
+
+
+def test_boundaries_levels_and_disputed_flag():
+    provinces = client.get("/api/v1/boundaries?level=province").json()["features"]
+    by_name = {f["properties"]["name"]: f["properties"] for f in provinces}
+    assert by_name["Punjab"]["disputed"] is False and by_name["Punjab"]["official"] is True
+    assert by_name["Gilgit Baltistan"]["disputed"] is True          # as published by OCHA
+    assert all(f["properties"]["label_lon"] is not None for f in provinces)
+    tehsils = client.get("/api/v1/boundaries?level=tehsil&bbox=71,33,74,35").json()["features"]
+    assert tehsils and all(f["properties"]["level"] == "tehsil" for f in tehsils)
+
+
+def test_union_councils_need_small_bbox_and_are_not_official():
+    assert client.get("/api/v1/boundaries?level=union_council").status_code == 400
+    assert client.get("/api/v1/boundaries?level=union_council&bbox=60,23,78,37").status_code == 400
+    ucs = client.get("/api/v1/boundaries?level=union_council&bbox=73.5,31,74.8,32").json()["features"]
+    assert ucs and all(f["properties"]["official"] is False for f in ucs)

@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { readColors } from "../components/Chart.jsx";
 import { PageTitle } from "../components/Layout.jsx";
-import { ALERT_COLORS, BASEMAP, INDUS_BOUNDS, RIVER_COLOR, maplibregl, pointerOn, popupContent } from "../components/mapStyle.js";
+import { ALERT_COLORS, INDUS_BOUNDS, RIVER_COLOR, createMap, maplibregl, pointerOn, popupContent } from "../components/mapStyle.js";
+import { BOUNDARY_DEFAULTS, BOUNDARY_LEVELS, BOUNDARY_NOTE, addBoundaryLayers, syncBoundaries } from "../components/boundaries.js";
 import { Card, ErrorBox, Loading, Note } from "../components/ui.jsx";
 import { fmtDate, fmtNumber, titleCase } from "../format";
 
@@ -22,10 +23,10 @@ export default function FloodMapping() {
   const [visible, setVisible] = useState(Object.fromEntries(LAYERS.map((l) => [l.id, l.id !== "catchments"])));
   const [status, setStatus] = useState({ loading: true, error: null, extent: null, events: 0 });
   const colors = useRef(readColors()).current;
+  const [bounds, setBounds] = useState(BOUNDARY_DEFAULTS);
 
   useEffect(() => {
-    const m = new maplibregl.Map({ container: container.current, style: BASEMAP, bounds: INDUS_BOUNDS,
-                                   attributionControl: { compact: true } });
+    const m = createMap({ container: container.current, bounds: INDUS_BOUNDS });
     map.current = m;
     m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     m.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
@@ -51,6 +52,7 @@ export default function FloodMapping() {
                               "line-dasharray": [3, 2] } });
         m.addLayer({ id: "flood-extent", type: "fill", source: "flood-extent",
                      paint: { "fill-color": colors.flood, "fill-opacity": 0.55 } });
+        addBoundaryLayers(m, "flood-extent");
         m.addLayer({ id: "rivers", type: "line", source: "rivers",
                      paint: { "line-color": RIVER_COLOR,
                               "line-width": ["interpolate", ["linear"], ["get", "upland_skm"], 5000, 0.8, 100000, 2, 800000, 4] } });
@@ -97,6 +99,12 @@ export default function FloodMapping() {
     return () => m.remove();
   }, [colors]);
 
+  // Administrative boundaries (fetched on demand).
+  useEffect(() => {
+    if (!map.current || status.loading) return undefined;
+    return syncBoundaries(map.current, bounds, (error) => setStatus((s) => ({ ...s, error })));
+  }, [bounds, status.loading]);
+
   // Show / hide layers when the checkboxes change.
   useEffect(() => {
     const m = map.current;
@@ -142,6 +150,20 @@ export default function FloodMapping() {
               <p><span className="font-medium text-ink-2">River sites (rings):</span> green-teal = measured (WAPDA), amber = modelled (GloFAS).</p>
               <p><span className="font-medium text-ink-2">Flood events (solid dots):</span> colour = GDACS alert level (green, orange, red).</p>
             </div>
+          </Card>
+          <Card title="Boundaries" subtitle="Pakistan, national to union council">
+            <div className="space-y-2.5">
+              {BOUNDARY_LEVELS.map((l) => (
+                <label key={l.id} className="flex cursor-pointer items-center gap-3 text-[13px] text-ink-1">
+                  <input type="checkbox" checked={bounds[l.id]} className="h-4 w-4 accent-cyan-400"
+                         onChange={(e) => setBounds({ ...bounds, [l.id]: e.target.checked })} />
+                  <span className="flex w-6 justify-center"><span className="w-4 border-t-2" style={{ borderColor: l.line, borderStyle: l.dash ? "dashed" : "solid" }} /></span>
+                  <span className="flex-1">{l.label}</span>
+                  {l.minzoom > 0 && <span className="text-[11px] text-ink-3">zoom {l.minzoom}+</span>}
+                </label>
+              ))}
+            </div>
+            <p className="mt-3 border-t border-line pt-3 text-[11.5px] text-ink-3">{BOUNDARY_NOTE} Click inside an area for its details.</p>
           </Card>
           {status.extent && (
             <Card title="2022 flood extent">

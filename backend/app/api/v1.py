@@ -16,6 +16,7 @@ from app.database.session import get_connection
 from app.schemas import (AnomalyList, DischargePrediction, DischargePredictionRequest, FeatureCollection,
                          ModelRun, Monitoring, ObservationSeries, PipelineEvent, PipelineStatus, PredictionSeries,
                          QualitySummary, RainfallSeries, Station)
+from app.services import BadRequestError
 from app.services import (anomalies, management, maps, monitoring, observations, pipeline, predictions, rainfall,
                           stations)
 
@@ -90,6 +91,19 @@ def get_catchments(db: DB, simplify: Tolerance = 0.01):
             summary="Indus river network, as GeoJSON")
 def get_rivers(db: DB, min_upland_km2: Annotated[float, Query(ge=1000)] = 10000, simplify: Tolerance = 0.005):
     return maps.get_rivers(db, min_upland_km2, simplify)
+
+@router.get("/boundaries", response_model=FeatureCollection, tags=["Maps"],
+            summary="Pakistan administrative boundaries (national to union council), as GeoJSON")
+def get_boundaries(db: DB,
+                   level: Literal["national", "province", "division", "district", "tehsil", "union_council"] = "province",
+                   bbox: Annotated[str | None, Query(pattern=r"^-?\d+(\.\d+)?(,-?\d+(\.\d+)?){3}$",
+                                                     description="min_lon,min_lat,max_lon,max_lat - only areas touching "
+                                                                 "this box. Required for union councils.")] = None,
+                   simplify: Tolerance = 0.005):
+    box = tuple(float(v) for v in bbox.split(",")) if bbox else None
+    if box and (box[0] >= box[2] or box[1] >= box[3]):
+        raise BadRequestError("bbox must be min_lon,min_lat,max_lon,max_lat with min < max.")
+    return maps.get_boundaries(db, level, box, simplify)
 
 
 @router.get("/pipeline/status", response_model=PipelineStatus, tags=["Pipeline"],

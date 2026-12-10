@@ -33,7 +33,9 @@ from app.api.v1 import router
 from app.config import get_settings
 from app.schemas import Health
 from app.services import BadRequestError, NotFoundError, ServiceUnavailableError
+from app.database.session import get_engine
 from app.services.health import check_health
+from app.services.predictions import preload_production_models
 
 VERSION = "0.1.0"
 settings = get_settings()
@@ -48,6 +50,12 @@ async def lifespan(_: FastAPI):
         logger.warning("Startup check: %s", problem)
     if not result["problems"]:
         logger.info("Startup check: database, models and data OK")
+    if result["database"]:
+        try:   # warm the model cache so the first forecast request is fast
+            with get_engine().connect() as connection:
+                logger.info("Models loaded at startup: %s", ", ".join(preload_production_models(connection)) or "none")
+        except Exception as error:   # never block startup
+            logger.warning("Could not preload models: %s", error)
     yield
 
 

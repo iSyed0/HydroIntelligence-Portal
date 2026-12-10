@@ -107,7 +107,7 @@ body {
 /* Floating HUD panel over the full-screen map (Command Center). More opaque than .panel so
    text stays readable over rivers and flood layers. */
 .hud-panel {
-  background: rgb(11 17 30 / 0.80);
+  background: rgb(11 17 30 / 0.93);   /* opaque enough that basemap labels never show through */
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid rgb(34 211 238 / 0.16);

@@ -13,6 +13,8 @@ hydrorivers_asia    HydroSHEDS HydroRIVERS v1.0, Asia: river network lines.
 hydrobasins_lev08   HydroSHEDS HydroBASINS v1c, Asia, level 8: catchment polygons.
 viirs_flood_2022    NOAA VIIRS flood extent for Pakistan, 1 Jul - 31 Aug 2022 (via HDX).
 gdacs_floods_pak    GDACS (UN / European Commission) recorded flood events for Pakistan.
+admin_boundaries_ocha  OCHA COD-AB Pakistan: country, province, district, tehsil boundaries.
+admin_boundaries_uc    ALHASAN Systems union council boundaries (community-compiled, not official).
 
 Usage (from the HydroAI folder, virtual environment active)
 -----------------------------------------------------------
@@ -85,6 +87,27 @@ DATASETS = {
         "landing_page": "https://www.gdacs.org/",
         "data_type": "recorded_event_catalogue",
         "licence": "GDACS terms of use: free use with attribution",
+    },
+    "admin_boundaries_ocha": {
+        "url": ("https://data.humdata.org/dataset/a64d1ff2-7158-48c7-887d-6af69ce21906/resource/"
+                "429e027d-2054-44c5-a23a-951f8d39c3d9/download/pak_admin_boundaries.geojson.zip"),
+        "folder": "admin_boundaries",
+        "file_name": "pak_admin_boundaries.geojson.zip",
+        "source": "OCHA COD-AB Pakistan - Subnational Administrative Boundaries (admin 0-3: country, province, district, tehsil), via HDX",
+        "landing_page": "https://data.humdata.org/dataset/cod-ab-pak",
+        "data_type": "derived_geospatial",
+        "licence": "CC BY-IGO (Creative Commons Attribution for Intergovernmental Organisations)",
+    },
+    "admin_boundaries_uc": {
+        "url": ("https://data.humdata.org/dataset/3bb81a2f-fede-47ad-892a-00c47ddf607e/resource/"
+                "45a71b80-4bdc-4ae3-805d-6863dfca87d4/download/adminbdy-shapefile.rar"),
+        "folder": "admin_boundaries",
+        "file_name": "alhasan_adminbdy_shapefile.rar",
+        "source": ("ALHASAN Systems - Pakistan Union Council boundaries (community-compiled from public sources; "
+                   "NOT an official dataset), via HDX"),
+        "landing_page": "https://data.humdata.org/dataset/pakistan-union-council-boundaries-along-with-other-admin-boundaries-dataset",
+        "data_type": "derived_geospatial",
+        "licence": "Public Domain / CC0 (publisher notes it may not be suitable for legal, engineering or surveying use)",
     },
 }
 

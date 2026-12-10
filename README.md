@@ -28,9 +28,10 @@ next-day flow estimates and anomaly detection → web dashboard with charts and 
 
 ## Highlights
 
-- **8 open data sources, one database.** GloFAS river discharge, ERA5 and NASA POWER weather,
-  WAPDA gauge measurements, HydroSHEDS basins and rivers, VIIRS satellite flood extent and
-  GDACS flood events, stored in PostgreSQL/PostGIS.
+- **10 open data sources, one database.** GloFAS river discharge, ERA5 and NASA POWER weather,
+  WAPDA gauge measurements, HydroSHEDS basins and rivers, VIIRS satellite flood extent,
+  GDACS flood events and Pakistan's administrative boundaries (national to union council),
+  stored in PostgreSQL/PostGIS.
 - **Bronze → Silver → Gold layers.** Raw files are kept untouched with checksums. Cleaning
   *flags* problems instead of deleting them, and model features are built only from clean
   layers. Every layer is in the database.
@@ -176,7 +177,9 @@ build it once (about 30-60 minutes) and run the platform, follow the
 | HydroSHEDS HydroBASINS / HydroRIVERS | derived geospatial | free with attribution |
 | NOAA VIIRS flood extent 2022 (HDX) | satellite derived, not field validated | CC BY-SA |
 | GDACS flood events | event catalogue | free with attribution |
-| OpenStreetMap tiles | basemap | © OpenStreetMap contributors |
+| OCHA COD-AB Pakistan boundaries (national to tehsil) | derived geospatial; J&K shown as disputed, as published | CC BY-IGO |
+| ALHASAN Systems union councils | community-compiled, **not official** | CC0 |
+| OpenFreeMap basemap (English labels) | basemap | © OpenStreetMap contributors (ODbL) |
 
 ## Limitations
 

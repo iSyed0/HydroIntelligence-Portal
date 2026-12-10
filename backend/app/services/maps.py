@@ -12,6 +12,9 @@ ST_Simplify is used rather than ST_SimplifyPreserveTopology: on the flood extent
 import json
 
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import ProgrammingError
+
+from app.services import BadRequestError, ServiceUnavailableError
 
 EXTENTS_SQL = text("""
 SELECT extent_id, event_code, period_start, period_end, water_class, sensor, validation_status,
@@ -72,3 +75,44 @@ def get_rivers(connection: Connection, min_upland_km2: float, tolerance: float) 
                                                             "min_upland": min_upland_km2}).mappings(), "river")
     return {"type": "FeatureCollection", "features": features,
             "notes": [f"HydroSHEDS HydroRIVERS, Indus system, upstream area >= {min_upland_km2:,.0f} km2."]}
+
+# ---------------------------------------------------------------- administrative boundaries
+BOUNDARY_LEVELS = {"national": 0, "province": 1, "division": 2, "district": 3, "tehsil": 4, "union_council": 5}
+MAX_UC_BBOX_DEG2 = 30      # union councils only for a map view (~ zoom 8 or closer), never all 5,884 at once
+
+BOUNDARIES_SQL = text("""
+SELECT code, name, level_name AS level, province, division, district, tehsil, disputed, official,
+       round(area_km2::numeric, 1)::float AS area_km2, source, licence,
+       round(ST_X(label_point)::numeric, 5)::float AS label_lon, round(ST_Y(label_point)::numeric, 5)::float AS label_lat,
+       ST_AsGeoJSON(ST_Simplify(geom, :tolerance, true), 5) AS geometry
+FROM public.admin_boundaries
+WHERE level = :level
+  AND (:whole OR geom && ST_MakeEnvelope(:x0, :y0, :x1, :y1, 4326))
+ORDER BY area_km2 DESC
+""")
+
+
+def get_boundaries(connection: Connection, level: str, bbox: tuple[float, float, float, float] | None,
+                   tolerance: float) -> dict:
+    if level == "union_council":
+        if bbox is None:
+            raise BadRequestError("Union councils need a bbox (min_lon,min_lat,max_lon,max_lat) - zoom in on the map.")
+        if (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]) > MAX_UC_BBOX_DEG2:
+            raise BadRequestError(f"bbox too large for union councils (max {MAX_UC_BBOX_DEG2} square degrees) - zoom in.")
+    x0, y0, x1, y1 = bbox or (0, 0, 0, 0)
+    try:
+        rows = connection.execute(BOUNDARIES_SQL, {"level": BOUNDARY_LEVELS[level], "tolerance": tolerance,
+                                                   "whole": bbox is None, "x0": x0, "y0": y0, "x1": x1, "y1": y1}).mappings()
+        features = to_features(rows, f"boundary_{level}")
+    except ProgrammingError as error:
+        connection.rollback()
+        raise ServiceUnavailableError("Administrative boundaries are not loaded. Run "
+                                      "data-engineering/ingestion/load_admin_boundaries_to_db.py") from error
+    notes = ["Levels national to tehsil: OCHA COD-AB Pakistan (official humanitarian dataset), CC BY-IGO."
+             if level != "union_council" else
+             "Union councils: ALHASAN Systems, community-compiled from public sources - NOT an official dataset; "
+             "CC0. Covers Punjab, Sindh, Khyber Pakhtunkhwa and Balochistan only.",
+             "Jammu and Kashmir is shown as a separate disputed area, as published by OCHA (disputed = true).",
+             "Boundaries and names are as published and do not imply any official position.",
+             f"Geometries simplified with tolerance {tolerance} degrees for display."]
+    return {"type": "FeatureCollection", "features": features, "notes": notes}

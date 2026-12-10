@@ -67,4 +67,29 @@ export const SOURCES = [
     licence: "GDACS terms of use: free use with attribution",
     link: "https://www.gdacs.org/",
   },
+  {
+    name: "Pakistan administrative boundaries (national to tehsil)",
+    provider: "OCHA COD-AB Pakistan - Subnational Administrative Boundaries, via HDX",
+    used: "Map boundaries: country, 9 provinces/territories, 40 divisions, 165 districts, 578 tehsils. "
+      + "Jammu and Kashmir is a separate disputed area, as published by OCHA",
+    dataType: "derived_geospatial",
+    licence: "CC BY-IGO (Creative Commons Attribution for Intergovernmental Organisations)",
+    link: "https://data.humdata.org/dataset/cod-ab-pak",
+  },
+  {
+    name: "Union council boundaries",
+    provider: "ALHASAN Systems via HDX - community-compiled from public sources, NOT an official dataset",
+    used: "Map boundaries: 5,884 union councils in Punjab, Sindh, Khyber Pakhtunkhwa and Balochistan",
+    dataType: "derived_geospatial",
+    licence: "Public Domain / CC0 (publisher: may not be suitable for legal, engineering or surveying use)",
+    link: "https://data.humdata.org/dataset/pakistan-union-council-boundaries-along-with-other-admin-boundaries-dataset",
+  },
+  {
+    name: "Basemap",
+    provider: "OpenFreeMap (OpenMapTiles schema), map data © OpenStreetMap contributors",
+    used: "Background map with English place names (no API key)",
+    dataType: "derived_geospatial",
+    licence: "OpenStreetMap data: ODbL; attribution shown on the map",
+    link: "https://openfreemap.org",
+  },
 ];

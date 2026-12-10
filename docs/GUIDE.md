@@ -75,7 +75,7 @@ $py = ".\.venv\Scripts\python.exe"
 & $py data-engineering/ingestion/fetch_glofas_discharge.py --product operational    # Jun 2025 - yesterday
 & $py data-engineering/ingestion/fetch_openmeteo_weather.py                         # ERA5, 12 points
 & $py data-engineering/ingestion/fetch_nasa_power.py                                # NASA POWER, 12 points
-& $py data-engineering/ingestion/fetch_open_files.py                                # WAPDA, HydroSHEDS, VIIRS, GDACS
+& $py data-engineering/ingestion/fetch_open_files.py                                # WAPDA, HydroSHEDS, VIIRS, GDACS, boundaries
 
 # Load into PostgreSQL (creates the "hydro" database and PostGIS tables)
 & $py data-engineering/ingestion/load_discharge_to_db.py
@@ -84,6 +84,7 @@ $py = ".\.venv\Scripts\python.exe"
 & $py data-engineering/ingestion/load_wapda_to_db.py
 & $py data-engineering/ingestion/load_hydrosheds_to_db.py
 & $py data-engineering/ingestion/load_flood_data_to_db.py
+& $py data-engineering/ingestion/load_admin_boundaries_to_db.py      # Pakistan boundaries, national to union council
 
 # Clean, build features, train, detect anomalies
 & $py scripts/run_pipeline.py --no-download --retrain
@@ -192,6 +193,7 @@ bad input) give clear error messages.
 | `GET /models?site_id=` | Trained models with validation and test scores |
 | `GET /anomalies` | Unusual days: cleaning rules and Isolation Forest, with flood comparison |
 | `GET /flood-maps`, `/catchments`, `/rivers` | GeoJSON map layers |
+| `GET /boundaries?level=&bbox=` | Pakistan boundaries: national, province, division, district, tehsil, union_council (bbox required) |
 | `GET /pipeline/status`, `/pipeline/history`, `/quality/summary` | Data freshness, run history, data quality |
 | `GET /health` | Database, model files and data freshness, with plain-language problems |
 
@@ -238,7 +240,9 @@ Sudden flood peaks are still predicted late or too low.
 | HydroSHEDS HydroBASINS / HydroRIVERS | Free use with attribution |
 | NOAA VIIRS flood extent 2022 (via HDX) | CC BY-SA |
 | GDACS flood events | Free use with attribution |
-| Map tiles: OpenStreetMap | © OpenStreetMap contributors; free tile server is for light use only - set `VITE_BASEMAP_TILES` in `frontend/.env` for a public site |
+| Basemap: OpenFreeMap (OpenStreetMap data) | © OpenStreetMap contributors (ODbL); free, no key. Change with `VITE_BASEMAP_STYLE` or `VITE_BASEMAP_TILES` in `frontend/.env` |
+| OCHA COD-AB Pakistan boundaries | CC BY-IGO. Jammu and Kashmir is a separate disputed area, as published |
+| ALHASAN Systems union councils | CC0; community-compiled, not official |
 
 ## Known limitations
 

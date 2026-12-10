@@ -15,7 +15,8 @@ import { api } from "../api";
 import { useApi } from "../useApi";
 import Chart, { readColors, useColors } from "../components/Chart.jsx";
 import { ApiStatus, Clock, GROUPS, ICONS, Icon, Logo, TOOL_LINKS } from "../components/Layout.jsx";
-import { ALERT_COLORS, BASEMAP, INDUS_BOUNDS, RIVER_COLOR, maplibregl, pointerOn, popupContent } from "../components/mapStyle.js";
+import { ALERT_COLORS, INDUS_BOUNDS, RIVER_COLOR, createMap, maplibregl, pointerOn, popupContent } from "../components/mapStyle.js";
+import { BOUNDARY_DEFAULTS, BOUNDARY_LEVELS, BOUNDARY_NOTE, addBoundaryLayers, syncBoundaries } from "../components/boundaries.js";
 import { DataTypeBadge, ErrorBox, Loading, Sparkline, StatusPill } from "../components/ui.jsx";
 import { ALGORITHM_NAMES, addDays, fmtDate, fmtDateTime, fmtNumber, fmtPercent, titleCase } from "../format";
 import { TYPE_LABELS, dashFor, splitByType } from "../series";
@@ -72,6 +73,7 @@ function Hud({ stations }) {
   const [selected, setSelected] = useState(null);
   const [expanded, setExpanded] = useState(() => new Set(["kalabagh"]));
   const [layers, setLayers] = useState(Object.fromEntries(MAP_LAYERS.map((l) => [l.id, l.id !== "catchments"])));
+  const [bounds, setBounds] = useState(BOUNDARY_DEFAULTS);
   const [mapInfo, setMapInfo] = useState(null);
   const flyRef = useRef(null);
 
@@ -125,7 +127,7 @@ function Hud({ stations }) {
 
   return (
     <div className="fixed inset-0 overflow-hidden bg-surface-0">
-      <BasinMap stations={stations} padding={padding} layers={layers} selected={selected}
+      <BasinMap stations={stations} padding={padding} layers={layers} bounds={bounds} selected={selected}
                 onSelect={(id) => selectSite(id, { fromMap: true })} onLoaded={setMapInfo} flyRef={flyRef} />
 
       {/* ---- top bar ---- */}
@@ -153,6 +155,7 @@ function Hud({ stations }) {
       {/* ---- left rail ---- */}
       {showRail && (
         <LeftRail open={railOpen} onToggle={() => setRailOpen((o) => !o)} layers={layers} setLayers={setLayers}
+                  bounds={bounds} setBounds={setBounds}
                   style={{ left: GAP, top, bottom: GAP, width: railW }} />
       )}
 
@@ -230,7 +233,7 @@ function MapButton({ label, onClick, children }) {
 }
 
 // ---------------------------------------------------------------- map
-function BasinMap({ stations, padding, layers, selected, onSelect, onLoaded, flyRef }) {
+function BasinMap({ stations, padding, layers, bounds, selected, onSelect, onLoaded, flyRef }) {
   const container = useRef(null);
   const map = useRef(null);
   const labels = useRef([]);
@@ -241,8 +244,8 @@ function BasinMap({ stations, padding, layers, selected, onSelect, onLoaded, fly
   paddingRef.current = padding;
 
   useEffect(() => {
-    const m = new maplibregl.Map({ container: container.current, style: BASEMAP, bounds: INDUS_BOUNDS,
-                                   fitBoundsOptions: { padding: paddingRef.current }, attributionControl: { compact: true } });
+    const m = createMap({ container: container.current, bounds: INDUS_BOUNDS,
+                                              fitBoundsOptions: { padding: paddingRef.current } });
     map.current = m;
     m.on("error", (e) => console.error("Map error:", e.error?.message || e));
     let frame;
@@ -274,6 +277,7 @@ function BasinMap({ stations, padding, layers, selected, onSelect, onLoaded, fly
                      paint: { "line-color": colors.ink3, "line-opacity": 0.6, "line-dasharray": [3, 2],
                               "line-width": ["case", ["==", ["get", "catchment_id"], "indus_basin"], 1.6, 0.9] } });
         m.addLayer({ id: "flood-extent", type: "fill", source: "flood-extent", paint: { "fill-color": colors.flood, "fill-opacity": 0.38 } });
+        addBoundaryLayers(m, "flood-extent");   // administrative boundaries sit under flood water, rivers and sites
         const width = ["interpolate", ["linear"], ["get", "upland_skm"], 5000, 0.7, 100000, 1.8, 800000, 3.6];
         m.addLayer({ id: "rivers-glow", type: "line", source: "rivers",
                      paint: { "line-color": RIVER_COLOR, "line-opacity": 0.35, "line-blur": 4, "line-width": ["*", width, 4] } });
@@ -340,6 +344,12 @@ function BasinMap({ stations, padding, layers, selected, onSelect, onLoaded, fly
     if (ready) map.current.easeTo({ padding, duration: 450 });
   }, [ready, padding]);
 
+  // Administrative boundary switches (data is fetched on demand).
+  useEffect(() => {
+    if (!ready) return undefined;
+    return syncBoundaries(map.current, bounds, setError);
+  }, [ready, bounds]);
+
   // Layer switches.
   useEffect(() => {
     if (!ready) return;
@@ -377,7 +387,7 @@ function Swatch({ kind }) {
   return <span className="flex gap-0.5">{Object.values(ALERT_COLORS).map((c) => <span key={c} className="h-2 w-2 rounded-full" style={{ background: c }} />)}</span>;
 }
 
-function LeftRail({ open, onToggle, layers, setLayers, style }) {
+function LeftRail({ open, onToggle, layers, setLayers, bounds, setBounds, style }) {
   return (
     <nav className="hud-panel absolute flex flex-col overflow-hidden transition-[width] duration-300" style={style} aria-label="Main">
       <div className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-3">
@@ -409,6 +419,22 @@ function LeftRail({ open, onToggle, layers, setLayers, style }) {
               </label>
             ))}
             <p className="px-2.5 pt-1.5 text-[10.5px] leading-snug text-ink-3">Rings = river sites. Solid dots = GDACS flood events, coloured by GDACS alert level.</p>
+          </div>
+        )}
+
+        {open && (
+          <div className="mt-3 border-t border-line pt-3">
+            <p className="label-caps px-2.5 pb-1.5">Boundaries</p>
+            {BOUNDARY_LEVELS.map((l) => (
+              <label key={l.id} className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[12.5px] text-ink-1 hover:bg-surface-2">
+                <input type="checkbox" checked={bounds[l.id]} className="h-3.5 w-3.5 accent-cyan-400"
+                       onChange={(e) => setBounds((prev) => ({ ...prev, [l.id]: e.target.checked }))} />
+                <span className="flex w-5 justify-center"><span className="w-3.5 border-t-2" style={{ borderColor: l.line, borderStyle: l.dash ? "dashed" : "solid" }} /></span>
+                <span className="flex-1 truncate">{l.label}</span>
+                {l.minzoom > 0 && <span className="text-[10px] text-ink-3" title="Visible from this zoom level">zoom {l.minzoom}+</span>}
+              </label>
+            ))}
+            <p className="px-2.5 pt-1.5 text-[10.5px] leading-snug text-ink-3">{BOUNDARY_NOTE}</p>
           </div>
         )}
 
