@@ -1,44 +1,53 @@
-// Command Center - the portal's home screen.
-// One view of the whole platform: basin map with every river site, the latest flow and trend
-// of each site, the selected site's hydrograph with its next-day forecast, model skill,
-// monitoring status, unusual-day alerts and pipeline activity.
-// "Latest" always means latest AVAILABLE data, and every value shows its date and data type:
-// WAPDA measurements end in Dec 2024, GloFAS runs to yesterday, ERA5 ~5 days behind.
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+// Command Center - "Tactical HUD" layout.
+// A full-screen basin map with floating, collapsible glass panels:
+//   top bar      logo, PKT clock, system status, Briefing, Focus mode (Ctrl + \)
+//   left rail    navigation + map layer switches; collapses to an icon dock
+//   KPI strip    six headline numbers; rolls up with the ^ tab
+//   right drawer "Telemetry": every river site with latest flow and a 90-day sparkline.
+//                Clicking a site (on the map or in the list) flies the map to it and expands
+//                its card with the next-day forecast and a hydrograph. Several cards can stay open.
+//   briefing     forecast skill, monitoring, alert feed, pipeline activity
+// When panels open or close the map padding changes, so the basin re-centres in the visible area.
+// "Latest" always means latest AVAILABLE data; every value shows its date and data type.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, NavLink } from "react-router-dom";
 import { api } from "../api";
 import { useApi } from "../useApi";
 import Chart, { readColors, useColors } from "../components/Chart.jsx";
-import { PageTitle } from "../components/Layout.jsx";
+import { ApiStatus, Clock, GROUPS, ICONS, Icon, Logo, TOOL_LINKS } from "../components/Layout.jsx";
 import { ALERT_COLORS, BASEMAP, INDUS_BOUNDS, RIVER_COLOR, maplibregl, pointerOn, popupContent } from "../components/mapStyle.js";
-import { Card, DataTypeBadge, Disclaimer, ErrorBox, Loading, SectionHeading, Sparkline, StatTile, StatusPill } from "../components/ui.jsx";
+import { DataTypeBadge, ErrorBox, Loading, Sparkline, StatusPill } from "../components/ui.jsx";
 import { ALGORITHM_NAMES, addDays, fmtDate, fmtDateTime, fmtNumber, fmtPercent, titleCase } from "../format";
 import { TYPE_LABELS, dashFor, splitByType } from "../series";
 
 const SITE_ORDER = ["kalabagh", "sukkur", "tarbela", "mangla", "nowshera", "marala", "system"];
 const STALE_DAYS = 30;
+const GAP = 16, BAR_H = 52, RAIL_OPEN = 260, RAIL_CLOSED = 52, DRAWER_W = 360, KPI_H = 82;
 const variableFor = (s) => (s.variables.includes("discharge") ? "discharge" : "inflow");
 const typeColor = (t) => (t === "observed_gauge" ? "var(--observed)" : "var(--modelled)");
 const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86_400_000);
 const todayIso = () => new Date().toISOString().slice(0, 10);
+const narrow = () => typeof window !== "undefined" && window.innerWidth < 1024;
+
+const MAP_LAYERS = [
+  { id: "measured", label: "Measured sites (WAPDA)", swatch: "ring-observed" },
+  { id: "modelled", label: "Modelled sites (GloFAS)", swatch: "ring-modelled" },
+  { id: "events", label: "Flood events (GDACS)", swatch: "alerts" },
+  { id: "extent", label: "Flood water 2022 (satellite)", swatch: "fill" },
+  { id: "rivers", label: "Rivers (HydroSHEDS)", swatch: "line" },
+  { id: "catchments", label: "Catchment outlines", swatch: "dash" },
+];
 
 export default function CommandCenter() {
   const stations = useApi(api.stations);
   const list = useMemo(() => (stations.data || []).slice()
     .sort((a, b) => SITE_ORDER.indexOf(a.site_id) - SITE_ORDER.indexOf(b.site_id)), [stations.data]);
-
-  return (
-    <>
-      <PageTitle eyebrow="Indus River Basin · Operations" title="Command Center"
-                 description="River sites, next-day flow forecasts, flood history, alerts and system health in one view. Values are the latest AVAILABLE data - each shows its date and whether it is measured or modelled." />
-      <ErrorBox error={stations.error} />
-      {stations.loading && <Loading label="Connecting to HydroAI..." />}
-      {list.length > 0 && <Console stations={list} />}
-    </>
-  );
+  if (stations.error) return <div className="p-8"><ErrorBox error={stations.error} /></div>;
+  if (!list.length) return <div className="flex h-screen items-center justify-center"><Loading label="Connecting to HydroAI..." /></div>;
+  return <Hud stations={list} />;
 }
 
-// Last 180 days of flow for every site (one request each), shared by the list and the detail chart.
+// Last 180 days of flow for every site (one request each), shared by the drawer cards.
 function useAllSeries(stations) {
   const [series, setSeries] = useState({});
   useEffect(() => {
@@ -54,9 +63,18 @@ function useAllSeries(stations) {
   return series;
 }
 
-function Console({ stations }) {
-  const [selected, setSelected] = useState("kalabagh");
+function Hud({ stations }) {
+  const [railOpen, setRailOpen] = useState(() => !narrow());
+  const [drawerOpen, setDrawerOpen] = useState(() => !narrow());
+  const [kpiOpen, setKpiOpen] = useState(() => !narrow());
+  const [focus, setFocus] = useState(false);
+  const [briefing, setBriefing] = useState(false);
+  const [selected, setSelected] = useState(null);
+  const [expanded, setExpanded] = useState(() => new Set(["kalabagh"]));
+  const [layers, setLayers] = useState(Object.fromEntries(MAP_LAYERS.map((l) => [l.id, l.id !== "catchments"])));
   const [mapInfo, setMapInfo] = useState(null);
+  const flyRef = useRef(null);
+
   const series = useAllSeries(stations);
   const health = useApi(api.health, []);
   const models = useApi(() => api.models(), []);
@@ -64,76 +82,179 @@ function Console({ stations }) {
   const monitoring = useApi(api.monitoring, []);
   const pipeline = useApi(api.pipelineStatus, []);
   const history = useApi(api.pipelineHistory, []);
-
-  const station = stations.find((s) => s.site_id === selected) || stations[0];
   const selectedModels = (models.data || []).filter((m) => m.selected);
-  const measured = stations.filter((s) => s.data_type === "observed_gauge").length;
-  const bestSkill = selectedModels.reduce((best, m) =>
-    (m.metrics_test?.rmse_skill_vs_persistence ?? -Infinity) > (best?.metrics_test?.rmse_skill_vs_persistence ?? -Infinity) ? m : best, null);
-  const rows = pipeline.data?.tables.reduce((n, t) => n + t.rows, 0);
-  const ifCount = anomalies.data?.anomalies.filter((a) => a.method === "isolation_forest").length;
+
+  // Keyboard: Ctrl + \ = focus mode, Esc = close the briefing.
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "\\") { e.preventDefault(); setFocus((f) => !f); }
+      if (e.key === "Escape") setBriefing(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const showRail = !focus, showDrawer = !focus && drawerOpen, showKpi = !focus && kpiOpen;
+  const railW = showRail ? (railOpen ? RAIL_OPEN : RAIL_CLOSED) : 0;
+  const top = GAP + BAR_H + 10;
+  const padding = useMemo(() => ({
+    left: GAP + railW + (railW ? GAP : 0),
+    right: showDrawer ? GAP + DRAWER_W + GAP : GAP + 32,
+    top: top + (showKpi ? KPI_H + 10 : 0) + 10,
+    bottom: 64,
+  }), [railW, showDrawer, showKpi, top]);
+
+  // Select a site: fly the map there, open the drawer and expand its card.
+  const selectSite = useCallback((siteId, { fromMap = false } = {}) => {
+    setSelected(siteId);
+    setExpanded((prev) => new Set(prev).add(siteId));
+    if (fromMap) { setDrawerOpen(true); setFocus(false); }
+    flyRef.current?.(siteId);
+    requestAnimationFrame(() => document.getElementById(`site-${siteId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+  }, []);
+
+  const toggleCard = (siteId) => {
+    const opening = !expanded.has(siteId);
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (opening) next.add(siteId); else next.delete(siteId);
+      return next;
+    });
+    if (opening) { setSelected(siteId); flyRef.current?.(siteId); }
+  };
 
   return (
-    <div className="space-y-6">
-      {/* ---- KPI ribbon ---- */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        <StatTile label="River sites" value={stations.length}
-                  detail={`${measured} measured · ${stations.length - measured} modelled`} />
-        <StatTile label="Models in production" loading={health.loading} error={health.error}
-                  value={health.data && Object.keys(health.data.models).length}
-                  detail="next-day flow · Kalabagh, Sukkur, Tarbela" />
-        <StatTile label="Best forecast skill" loading={models.loading} error={models.error}
-                  value={bestSkill && fmtPercent(bestSkill.metrics_test.rmse_skill_vs_persistence)}
-                  detail={bestSkill && `${titleCase(bestSkill.site_id)} · vs "tomorrow = today"`} />
-        <StatTile label="Unusual days found" loading={anomalies.loading} error={anomalies.error}
-                  value={anomalies.data && fmtNumber(anomalies.data.count)}
-                  detail={anomalies.data && `${fmtNumber(ifCount)} by Isolation Forest`} />
-        <StatTile label="Flood events on record" loading={!mapInfo} value={mapInfo?.events}
-                  detail="GDACS, 1997-2025" />
-        <StatTile label="Database" loading={pipeline.loading} error={pipeline.error}
-                  value={rows !== undefined && `${fmtNumber(rows / 1e6, 2)}M`} unit="rows"
-                  detail={pipeline.data && `${pipeline.data.tables.length} tables, 4 layers`} />
+    <div className="fixed inset-0 overflow-hidden bg-surface-0">
+      <BasinMap stations={stations} padding={padding} layers={layers} selected={selected}
+                onSelect={(id) => selectSite(id, { fromMap: true })} onLoaded={setMapInfo} flyRef={flyRef} />
+
+      {/* ---- top bar ---- */}
+      <header className="hud-panel absolute flex items-center gap-4 px-3 py-2" style={{ left: GAP, top: GAP, height: BAR_H }}>
+        <Link to="/" className="flex items-center gap-2.5 pr-1" aria-label="HydroAI Command Center">
+          <Logo size="h-8 w-8" />
+          <span className="hidden sm:block">
+            <span className="block text-[14.5px] font-semibold leading-tight tracking-tight">Hydro<span className="text-accent">AI</span></span>
+            <span className="block text-[10.5px] text-ink-3">Indus Basin Command Center</span>
+          </span>
+        </Link>
+        <span className="hidden h-6 w-px bg-line-strong md:block" aria-hidden="true" />
+        <div className="hidden md:block"><Clock /></div>
+        <ApiStatus />
+        <button type="button" onClick={() => setBriefing(true)}
+                className="hidden rounded-full border border-line-strong px-3 py-1.5 text-[12.5px] font-medium text-ink-1 hover:border-accent/60 sm:block">
+          Briefing
+        </button>
+        <button type="button" onClick={() => setFocus((f) => !f)} aria-pressed={focus} title="Focus mode (Ctrl + \)"
+                className={`rounded-full border px-3 py-1.5 text-[12.5px] font-medium ${focus ? "border-accent/60 bg-accent-soft text-accent" : "border-line-strong text-ink-1 hover:border-accent/60"}`}>
+          {focus ? "Exit focus" : "Focus"}<kbd className="ml-2 hidden font-mono text-[10.5px] text-ink-3 lg:inline">Ctrl+\</kbd>
+        </button>
+      </header>
+
+      {/* ---- left rail ---- */}
+      {showRail && (
+        <LeftRail open={railOpen} onToggle={() => setRailOpen((o) => !o)} layers={layers} setLayers={setLayers}
+                  style={{ left: GAP, top, bottom: GAP, width: railW }} />
+      )}
+
+      {/* ---- KPI strip ---- */}
+      {!focus && (
+        <div className="absolute transition-all" style={{ left: padding.left, right: showDrawer ? GAP + DRAWER_W + GAP : GAP + 40, top }}>
+          {showKpi ? (
+            <div className="relative">
+              <KpiStrip stations={stations} health={health} models={models} anomalies={anomalies} pipeline={pipeline} mapInfo={mapInfo} />
+              <button type="button" onClick={() => setKpiOpen(false)} aria-label="Hide summary numbers"
+                      className="hud-panel absolute -bottom-3 left-1/2 -translate-x-1/2 rounded-full px-3 py-0.5 text-[11px] text-ink-2 hover:text-ink-1">⌃</button>
+            </div>
+          ) : (
+            <button type="button" onClick={() => setKpiOpen(true)}
+                    className="hud-panel mx-auto block rounded-full px-3 py-1 text-[11.5px] font-medium text-ink-2 hover:text-ink-1">
+              Show KPIs ⌄
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* ---- right drawer ---- */}
+      {!focus && (showDrawer ? (
+        <aside className="hud-panel absolute flex flex-col" style={{ right: GAP, top: GAP, bottom: 44, width: `min(${DRAWER_W}px, calc(100vw - ${2 * GAP}px))` }}
+               aria-label="Telemetry">
+          <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+            <div>
+              <p className="text-[14.5px] font-semibold">Telemetry <span className="font-normal text-ink-3">({stations.length})</span></p>
+              <p className="text-[11.5px] text-ink-3">Latest available flow · 90-day trend</p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button type="button" onClick={() => setBriefing(true)} className="rounded-md border border-line-strong px-2 py-1 text-[11.5px] text-ink-1 hover:border-accent/60">Briefing</button>
+              <button type="button" onClick={() => setDrawerOpen(false)} aria-label="Collapse telemetry"
+                      className="rounded-md px-2 py-1 text-ink-2 hover:bg-surface-2 hover:text-ink-1">›</button>
+            </div>
+          </header>
+          <ul className="flex-1 space-y-2 overflow-y-auto p-2.5">
+            {stations.map((s) => (
+              <SiteCard key={s.site_id} station={s} series={series[s.site_id]} open={expanded.has(s.site_id)}
+                        active={selected === s.site_id} onToggle={() => toggleCard(s.site_id)}
+                        model={selectedModels.find((m) => m.site_id === s.site_id)} />
+            ))}
+          </ul>
+          <p className="border-t border-line px-4 py-2 text-[10.5px] text-ink-3">Click a site to fly to it. Several cards can stay open.</p>
+        </aside>
+      ) : (
+        <button type="button" onClick={() => setDrawerOpen(true)}
+                className="hud-panel vertical-tab absolute right-4 top-1/2 -translate-y-1/2 px-2 py-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-1 hover:text-accent">
+          Telemetry ({stations.length})
+        </button>
+      ))}
+
+      {/* ---- bottom pill: map controls + disclaimer ---- */}
+      <div className="hud-panel absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1 px-1.5 py-1 text-[11.5px]">
+        <MapButton label="Zoom out" onClick={() => flyRef.current?.("zoom-out")}>−</MapButton>
+        <MapButton label="Zoom in" onClick={() => flyRef.current?.("zoom-in")}>+</MapButton>
+        <MapButton label="Whole basin" onClick={() => { setSelected(null); flyRef.current?.("basin"); }}>⌂</MapButton>
+        <span className="mx-1.5 hidden h-4 w-px bg-line-strong sm:block" aria-hidden="true" />
+        <span className="hidden pr-2 text-ink-3 sm:block">Research prototype · not a flood-warning system</span>
       </div>
 
-      {/* ---- Map + site list ---- */}
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <BasinMap stations={stations} selected={selected} onSelect={setSelected} onLoaded={setMapInfo} />
-        <SiteList stations={stations} series={series} selected={selected} onSelect={setSelected} />
-      </div>
-
-      {/* ---- Selected site ---- */}
-      <SiteDetail key={station.site_id} station={station} series={series[station.site_id]}
-                  model={selectedModels.find((m) => m.site_id === station.site_id)} />
-
-      {/* ---- Intelligence + operations ---- */}
-      <SectionHeading eyebrow="Intelligence & operations" title="Models, monitoring and activity" />
-      <div className="grid gap-6 lg:grid-cols-2 2xl:grid-cols-4">
-        <SkillCard models={models} />
-        <MonitoringCard monitoring={monitoring} />
-        <AlertFeed anomalies={anomalies} />
-        <ActivityCard history={history} pipeline={pipeline} />
-      </div>
-
-      <Disclaimer />
+      {briefing && (
+        <Briefing onClose={() => setBriefing(false)} models={models} monitoring={monitoring} anomalies={anomalies}
+                  history={history} pipeline={pipeline} />
+      )}
     </div>
   );
 }
 
+function MapButton({ label, onClick, children }) {
+  return (
+    <button type="button" onClick={onClick} aria-label={label} title={label}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-[15px] text-ink-1 hover:bg-surface-3">{children}</button>
+  );
+}
+
 // ---------------------------------------------------------------- map
-function BasinMap({ stations, selected, onSelect, onLoaded }) {
+function BasinMap({ stations, padding, layers, selected, onSelect, onLoaded, flyRef }) {
   const container = useRef(null);
   const map = useRef(null);
+  const labels = useRef([]);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(null);
   const colors = useRef(readColors()).current;
+  const paddingRef = useRef(padding);
+  paddingRef.current = padding;
 
   useEffect(() => {
     const m = new maplibregl.Map({ container: container.current, style: BASEMAP, bounds: INDUS_BOUNDS,
-                                   fitBoundsOptions: { padding: 20 }, attributionControl: { compact: true } });
+                                   fitBoundsOptions: { padding: paddingRef.current }, attributionControl: { compact: true } });
     map.current = m;
-    m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
     m.on("error", (e) => console.error("Map error:", e.error?.message || e));
     let frame;
+
+    // Camera commands used by the panels.
+    flyRef.current = (target) => {
+      if (target === "zoom-in") return m.zoomIn();
+      if (target === "zoom-out") return m.zoomOut();
+      if (target === "basin") return m.fitBounds(INDUS_BOUNDS, { padding: paddingRef.current, duration: 900 });
+      const s = stations.find((x) => x.site_id === target);
+      if (s?.latitude != null) m.flyTo({ center: [s.longitude, s.latitude], zoom: 7.4, speed: 1.3, essential: true });
+    };
 
     m.on("load", async () => {
       try {
@@ -152,8 +273,7 @@ function BasinMap({ stations, selected, onSelect, onLoaded }) {
         m.addLayer({ id: "catchments", type: "line", source: "catchments",
                      paint: { "line-color": colors.ink3, "line-opacity": 0.6, "line-dasharray": [3, 2],
                               "line-width": ["case", ["==", ["get", "catchment_id"], "indus_basin"], 1.6, 0.9] } });
-        m.addLayer({ id: "flood-extent", type: "fill", source: "flood-extent",
-                     paint: { "fill-color": colors.flood, "fill-opacity": 0.38 } });
+        m.addLayer({ id: "flood-extent", type: "fill", source: "flood-extent", paint: { "fill-color": colors.flood, "fill-opacity": 0.38 } });
         const width = ["interpolate", ["linear"], ["get", "upland_skm"], 5000, 0.7, 100000, 1.8, 800000, 3.6];
         m.addLayer({ id: "rivers-glow", type: "line", source: "rivers",
                      paint: { "line-color": RIVER_COLOR, "line-opacity": 0.35, "line-blur": 4, "line-width": ["*", width, 4] } });
@@ -165,17 +285,19 @@ function BasinMap({ stations, selected, onSelect, onLoaded }) {
         m.addLayer({ id: "sites-halo", type: "circle", source: "sites",
                      paint: { "circle-radius": 14, "circle-color": siteColor, "circle-opacity": 0.25, "circle-blur": 0.6 } });
         m.addLayer({ id: "sites-selected", type: "circle", source: "sites", filter: ["==", ["get", "site_id"], ""],
-                     paint: { "circle-radius": 15, "circle-color": "rgba(0,0,0,0)", "circle-stroke-width": 2, "circle-stroke-color": colors.accent } });
+                     paint: { "circle-radius": 16, "circle-color": "rgba(0,0,0,0)", "circle-stroke-width": 2, "circle-stroke-color": colors.accent } });
         m.addLayer({ id: "sites", type: "circle", source: "sites",
                      paint: { "circle-radius": 6.5, "circle-color": "#060b16", "circle-stroke-width": 3.5, "circle-stroke-color": siteColor } });
+
         // Site names as small HTML labels (a symbol layer would need a separate font server).
-        sites.features.forEach((f) => {
+        labels.current = sites.features.map((f) => {
           const el = document.createElement("div");
           el.textContent = f.properties.site_id.toUpperCase();
           const above = f.properties.site_id === "tarbela";   // Tarbela and Nowshera are close: put one label above
           el.style.cssText = "font:600 10px/1 Inter,Segoe UI,sans-serif;letter-spacing:.08em;color:#e8eef8;"
             + `text-shadow:0 0 3px #060b16,0 0 6px #060b16;pointer-events:none;${above ? "margin-bottom" : "margin-top"}:16px`;
           new maplibregl.Marker({ element: el, anchor: above ? "bottom" : "top" }).setLngLat(f.geometry.coordinates).addTo(m);
+          return { el, type: f.properties.data_type };
         });
 
         m.on("click", "sites", (e) => onSelect(e.features[0].properties.site_id));
@@ -209,201 +331,303 @@ function BasinMap({ stations, selected, onSelect, onLoaded }) {
         setError(err);
       }
     });
-    return () => { cancelAnimationFrame(frame); m.remove(); };
+    return () => { cancelAnimationFrame(frame); flyRef.current = null; m.remove(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stations]);
 
+  // Re-centre the basin in the visible area whenever panels open or close.
   useEffect(() => {
-    if (ready) map.current.setFilter("sites-selected", ["==", ["get", "site_id"], selected]);
-  }, [ready, selected]);
+    if (ready) map.current.easeTo({ padding, duration: 450 });
+  }, [ready, padding]);
+
+  // Layer switches.
+  useEffect(() => {
+    if (!ready) return;
+    const m = map.current;
+    const vis = (on) => (on ? "visible" : "none");
+    m.setLayoutProperty("flood-events", "visibility", vis(layers.events));
+    m.setLayoutProperty("flood-extent", "visibility", vis(layers.extent));
+    m.setLayoutProperty("rivers", "visibility", vis(layers.rivers));
+    m.setLayoutProperty("rivers-glow", "visibility", vis(layers.rivers));
+    m.setLayoutProperty("catchments", "visibility", vis(layers.catchments));
+    const types = [...(layers.measured ? ["observed_gauge"] : []), ...(layers.modelled ? ["modelled_reanalysis"] : [])];
+    const typeFilter = ["in", ["get", "data_type"], ["literal", types]];
+    m.setFilter("sites", typeFilter);
+    m.setFilter("sites-halo", typeFilter);
+    m.setFilter("sites-selected", ["all", typeFilter, ["==", ["get", "site_id"], selected || ""]]);
+    labels.current.forEach(({ el, type }) => { el.style.display = types.includes(type) ? "" : "none"; });
+  }, [ready, layers, selected]);
 
   return (
-    <div className="panel panel-glow relative h-[600px] overflow-hidden rounded-2xl">
+    <div className="absolute inset-0">
       <div ref={container} className="h-full w-full" aria-label="Map of the Indus River Basin with river sites and flood history" />
       {!ready && !error && <div className="absolute inset-0 flex items-center justify-center bg-surface-0/60"><Loading label="Loading basin map..." /></div>}
-      {error && <div className="absolute inset-x-4 top-4"><ErrorBox error={error} /></div>}
-      <div className="panel absolute left-4 top-4 rounded-xl px-4 py-3 text-[12px]">
-        <p className="label-caps mb-2">Basin map</p>
-        <ul className="space-y-1.5 text-ink-2">
-          <li className="flex items-center gap-2"><span className="h-3 w-3 rounded-full border-[3px]" style={{ borderColor: "var(--observed)" }} />Measured site (WAPDA)</li>
-          <li className="flex items-center gap-2"><span className="h-3 w-3 rounded-full border-[3px]" style={{ borderColor: "var(--modelled)" }} />Modelled site (GloFAS)</li>
-          <li className="flex items-center gap-2"><span className="flex gap-0.5">{Object.values(ALERT_COLORS).map((c) =>
-            <span key={c} className="h-2 w-2 rounded-full" style={{ background: c }} />)}</span>Flood event (GDACS alert)</li>
-          <li className="flex items-center gap-2"><span className="h-3 w-3 rounded-sm" style={{ background: "var(--flood)", opacity: 0.6 }} />Flood water 2022 (satellite)</li>
-          <li className="flex items-center gap-2"><span className="h-[3px] w-3 rounded" style={{ background: RIVER_COLOR }} />Rivers</li>
-        </ul>
-        <p className="mt-2 text-[11px] text-ink-3">Click a site to inspect it.</p>
-      </div>
-      <Link to="/flood-map" className="panel absolute bottom-4 left-4 rounded-lg px-3 py-1.5 text-[12.5px] font-medium text-accent hover:text-ink-1">
-        Full flood map →
-      </Link>
+      {error && <div className="absolute left-1/2 top-24 w-[min(560px,90vw)] -translate-x-1/2"><ErrorBox error={error} /></div>}
     </div>
   );
 }
 
-// ---------------------------------------------------------------- site list
-function SiteList({ stations, series, selected, onSelect }) {
+// ---------------------------------------------------------------- left rail
+function Swatch({ kind }) {
+  if (kind === "ring-observed") return <span className="h-3 w-3 rounded-full border-[3px]" style={{ borderColor: "var(--observed)" }} />;
+  if (kind === "ring-modelled") return <span className="h-3 w-3 rounded-full border-[3px]" style={{ borderColor: "var(--modelled)" }} />;
+  if (kind === "fill") return <span className="h-3 w-3 rounded-sm" style={{ background: "var(--flood)", opacity: 0.7 }} />;
+  if (kind === "line") return <span className="h-[3px] w-3.5 rounded" style={{ background: RIVER_COLOR }} />;
+  if (kind === "dash") return <span className="w-3.5 border-t-2 border-dashed" style={{ borderColor: "var(--ink-3)" }} />;
+  return <span className="flex gap-0.5">{Object.values(ALERT_COLORS).map((c) => <span key={c} className="h-2 w-2 rounded-full" style={{ background: c }} />)}</span>;
+}
+
+function LeftRail({ open, onToggle, layers, setLayers, style }) {
   return (
-    <section className="panel flex max-h-[600px] flex-col rounded-2xl">
-      <header className="flex items-center justify-between border-b border-line px-5 py-4">
-        <div>
-          <h2 className="text-[15px] font-semibold">River sites</h2>
-          <p className="text-[12px] text-ink-3">Latest available flow · last 90 days</p>
-        </div>
-        <span className="label-caps">{stations.length} sites</span>
-      </header>
-      <ul className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
-        {stations.map((s) => {
-          const d = series[s.site_id];
-          const values = d?.values || [];
-          const last = values.at(-1);
-          const weekAgo = values.at(-8);
-          const change = last && weekAgo?.value ? (last.value - weekAgo.value) / weekAgo.value : null;
-          const stale = s.last_date && daysBetween(s.last_date, todayIso()) > STALE_DAYS;
-          const active = s.site_id === selected;
-          return (
-            <li key={s.site_id}>
-              <button type="button" onClick={() => onSelect(s.site_id)} aria-pressed={active}
-                      className={`w-full rounded-xl border px-3.5 py-3 text-left transition-colors ${
-                        active ? "border-accent/60 bg-accent-soft" : "border-transparent hover:border-line-strong hover:bg-surface-2/60"}`}>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-[13.5px] font-semibold text-ink-1">{titleCase(s.site_id)}
-                      <span className="ml-1.5 font-normal text-ink-3">{s.river}</span></p>
-                    <p className="text-[11.5px] text-ink-3">{variableFor(s)} · {fmtDate(last?.date || s.last_date)}
-                      {stale && <span className="ml-1.5 rounded bg-surface-3 px-1.5 py-px text-[10.5px] text-ink-2" title="Measurements published by WAPDA end on this date">historical</span>}
-                    </p>
-                  </div>
-                  <DataTypeBadge type={last?.data_type || s.data_type} />
-                </div>
-                <div className="mt-2 flex items-end justify-between gap-3">
-                  <p className="tabular text-[20px] font-semibold leading-none text-ink-1">
-                    {d ? fmtNumber(last?.value) : <span className="inline-block h-5 w-14 animate-pulse rounded bg-surface-3" />}
-                    <span className="ml-1 text-[11.5px] font-normal text-ink-3">m³/s</span>
-                    {change !== null && (
-                      <span className="ml-2 text-[11.5px] font-medium text-ink-2" title="Change from 7 days earlier">
-                        {change >= 0 ? "▲" : "▼"} {Math.abs(change * 100).toFixed(0)}% 7d
-                      </span>
-                    )}
-                  </p>
-                  <Sparkline values={values.slice(-90).map((v) => v.value)} color={typeColor(s.data_type)}
-                             dashed={last?.data_type === "modelled_operational"} width={104} />
-                </div>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+    <nav className="hud-panel absolute flex flex-col overflow-hidden transition-[width] duration-300" style={style} aria-label="Main">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-3">
+        {GROUPS.map((group) => (
+          <div key={group.title} className="mb-3">
+            {open && <p className="label-caps px-2.5 pb-1">{group.title}</p>}
+            {group.pages.map((page) => (
+              <NavLink key={page.to} to={page.to} end={page.to === "/"} title={open ? undefined : page.label}
+                       className={({ isActive }) => `flex items-center gap-2.5 rounded-lg py-2 text-[13px] font-medium ${open ? "px-2.5" : "justify-center px-0"} ${
+                         isActive ? "bg-accent-soft text-ink-1" : "text-ink-2 hover:bg-surface-2 hover:text-ink-1"}`}>
+                {({ isActive }) => (<>
+                  <span className={isActive ? "text-accent" : ""}><Icon path={page.icon} /></span>
+                  {open && <span className="truncate">{page.label}</span>}
+                </>)}
+              </NavLink>
+            ))}
+          </div>
+        ))}
+
+        {open && (
+          <div className="mt-1 border-t border-line pt-3">
+            <p className="label-caps px-2.5 pb-1.5">Map layers</p>
+            {MAP_LAYERS.map((l) => (
+              <label key={l.id} className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[12.5px] text-ink-1 hover:bg-surface-2">
+                <input type="checkbox" checked={layers[l.id]} className="h-3.5 w-3.5 accent-cyan-400"
+                       onChange={(e) => setLayers((prev) => ({ ...prev, [l.id]: e.target.checked }))} />
+                <span className="flex w-5 justify-center"><Swatch kind={l.swatch} /></span>
+                <span className="truncate">{l.label}</span>
+              </label>
+            ))}
+            <p className="px-2.5 pt-1.5 text-[10.5px] leading-snug text-ink-3">Rings = river sites. Solid dots = GDACS flood events, coloured by GDACS alert level.</p>
+          </div>
+        )}
+
+        {open && (
+          <div className="mt-3 border-t border-line pt-3">
+            <p className="label-caps px-2.5 pb-1">Tools</p>
+            {TOOL_LINKS.map((t) => (
+              <a key={t.label} href={t.href} target="_blank" rel="noopener noreferrer" title={t.note}
+                 className="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] text-ink-2 hover:bg-surface-2 hover:text-ink-1">
+                {t.label}<Icon path={ICONS.external} className="h-3.5 w-3.5 text-ink-3" />
+              </a>
+            ))}
+          </div>
+        )}
+      </div>
+      <button type="button" onClick={onToggle} aria-label={open ? "Collapse menu" : "Expand menu"}
+              className="border-t border-line py-2 text-[13px] text-ink-2 hover:bg-surface-2 hover:text-ink-1">
+        {open ? "‹ Collapse" : "›"}
+      </button>
+    </nav>
   );
 }
 
-// ---------------------------------------------------------------- selected site
+// ---------------------------------------------------------------- KPI strip
+function Kpi({ label, value, unit, detail, loading }) {
+  return (
+    <div className="hud-panel min-w-0 px-3.5 py-2.5">
+      <p className="label-caps truncate">{label}</p>
+      {loading ? <div className="mt-1.5 h-6 w-16 animate-pulse rounded bg-surface-3" /> : (
+        <p className="tabular mt-0.5 truncate text-[21px] font-semibold leading-tight text-ink-1">
+          {value ?? "-"}{unit && <span className="ml-1 text-[11.5px] font-normal text-ink-3">{unit}</span>}
+        </p>
+      )}
+      <p className="truncate text-[10.5px] text-ink-3" title={detail}>{detail}</p>
+    </div>
+  );
+}
+
+function KpiStrip({ stations, health, models, anomalies, pipeline, mapInfo }) {
+  const measured = stations.filter((s) => s.data_type === "observed_gauge").length;
+  const selected = (models.data || []).filter((m) => m.selected);
+  const best = selected.reduce((b, m) => ((m.metrics_test?.rmse_skill_vs_persistence ?? -1) > (b?.metrics_test?.rmse_skill_vs_persistence ?? -1) ? m : b), null);
+  const rows = pipeline.data?.tables.reduce((n, t) => n + t.rows, 0);
+  const ifCount = anomalies.data?.anomalies.filter((a) => a.method === "isolation_forest").length;
+  return (
+    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-6" style={{ minHeight: KPI_H }}>
+      <Kpi label="River sites" value={stations.length} detail={`${measured} measured, ${stations.length - measured} modelled`} />
+      <Kpi label="Models live" loading={health.loading} value={health.data && Object.keys(health.data.models).length} detail="next-day flow" />
+      <Kpi label="Best skill" loading={models.loading} value={best && fmtPercent(best.metrics_test.rmse_skill_vs_persistence)}
+           detail={best && `${titleCase(best.site_id)} vs persistence`} />
+      <Kpi label="Anomalies" loading={anomalies.loading} value={anomalies.data && fmtNumber(anomalies.data.count)}
+           detail={anomalies.data && `${fmtNumber(ifCount)} Isolation Forest`} />
+      <Kpi label="Floods" loading={!mapInfo} value={mapInfo?.events} detail="GDACS events 1997-2025" />
+      <Kpi label="Database" loading={pipeline.loading} value={rows !== undefined ? `${fmtNumber(rows / 1e6, 2)}M` : null} unit="rows"
+           detail={pipeline.data && `${pipeline.data.tables.length} tables`} />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- telemetry card
+function SiteCard({ station: s, series, open, active, onToggle, model }) {
+  const values = series?.values || [];
+  const last = values.at(-1);
+  const weekAgo = values.at(-8);
+  const change = last && weekAgo?.value ? (last.value - weekAgo.value) / weekAgo.value : null;
+  const stale = s.last_date && daysBetween(s.last_date, todayIso()) > STALE_DAYS;
+  return (
+    <li id={`site-${s.site_id}`}
+        className={`rounded-xl border transition-colors ${active ? "border-accent/60 bg-accent-soft" : open ? "border-line-strong bg-surface-2/50" : "border-transparent hover:border-line-strong hover:bg-surface-2/50"}`}>
+      <button type="button" onClick={onToggle} aria-expanded={open} className="w-full px-3.5 py-3 text-left">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="truncate text-[13.5px] font-semibold text-ink-1">{titleCase(s.site_id)}
+              <span className="ml-1.5 font-normal text-ink-3">{s.river}</span></p>
+            <p className="text-[11px] text-ink-3">{variableFor(s)} · {fmtDate(last?.date || s.last_date)}
+              {stale && <span className="ml-1.5 rounded bg-surface-3 px-1.5 py-px text-[10px] text-ink-2" title="Measurements published by WAPDA end on this date">historical</span>}
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <DataTypeBadge type={last?.data_type || s.data_type} />
+            <span className={`text-ink-3 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true">›</span>
+          </div>
+        </div>
+        <div className="mt-2 flex items-end justify-between gap-3">
+          <p className="tabular text-[19px] font-semibold leading-none text-ink-1">
+            {series ? fmtNumber(last?.value) : <span className="inline-block h-5 w-14 animate-pulse rounded bg-surface-3" />}
+            <span className="ml-1 text-[11px] font-normal text-ink-3">m³/s</span>
+            {change !== null && (
+              <span className="ml-2 text-[11px] font-medium text-ink-2" title="Change from 7 days earlier">
+                {change >= 0 ? "▲" : "▼"} {Math.abs(change * 100).toFixed(0)}% 7d
+              </span>
+            )}
+          </p>
+          <Sparkline values={values.slice(-90).map((v) => v.value)} color={typeColor(s.data_type)}
+                     dashed={last?.data_type === "modelled_operational"} width={100} />
+        </div>
+      </button>
+      {open && <SiteDetail station={s} series={series} model={model} />}
+    </li>
+  );
+}
+
 function SiteDetail({ station, series, model }) {
   const c = useColors();
   const forecast = useApi(() => (station.has_forecast_model ? api.forecast(station.site_id) : Promise.resolve(null)), [station.site_id]);
   const f = forecast.data;
-
   const traces = useMemo(() => {
     if (!series?.values) return [];
     const t = splitByType(series.values).map((seg) => ({
-      x: seg.x, y: seg.y, type: "scatter", mode: "lines", line: { color: c.series1, width: 2, dash: dashFor(seg.type) },
-      fill: "tozeroy", fillcolor: "rgba(57,135,229,0.08)",
-      name: TYPE_LABELS[seg.type] || "Flow", hovertemplate: "%{y:,.0f} m³/s<extra></extra>",
+      x: seg.x, y: seg.y, type: "scatter", mode: "lines", line: { color: c.series1, width: 1.8, dash: dashFor(seg.type) },
+      fill: "tozeroy", fillcolor: "rgba(57,135,229,0.10)", name: TYPE_LABELS[seg.type] || "Flow",
+      hovertemplate: "%{y:,.0f} m³/s<extra></extra>",
     }));
-    if (f) {
-      t.push({ x: [f.based_on_date, f.issued_for_date], y: [f.persistence_m3s, f.predicted_m3s], type: "scatter", mode: "lines+markers",
-               line: { color: c.series2, width: 2, dash: "dot" }, marker: { size: [0, 11], symbol: "diamond", color: c.series2,
-               line: { color: c.surface, width: 2 } }, name: `Next-day forecast (${ALGORITHM_NAMES[f.model.algorithm]})`,
-               hovertemplate: "%{y:,.0f} m³/s<extra>Forecast</extra>" });
-    }
+    if (f) t.push({ x: [f.based_on_date, f.issued_for_date], y: [f.persistence_m3s, f.predicted_m3s], type: "scatter", mode: "lines+markers",
+                    line: { color: c.series2, width: 2, dash: "dot" }, marker: { size: [0, 9], symbol: "diamond", color: c.series2 },
+                    name: "Forecast", hovertemplate: "%{y:,.0f} m³/s<extra>Forecast</extra>" });
     return t;
   }, [series, f, c]);
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
-      <Card glow title={`${station.name}`}
-            subtitle={`${titleCase(variableFor(station))} · last 180 days of available data${station.data_type === "observed_gauge" ? " · measured by WAPDA" : " · GloFAS model output"}`}
-            action={<DataTypeBadge type={series?.values?.at(-1)?.data_type || station.data_type} />}>
-        {!series ? <Loading /> : series.error ? <ErrorBox error={series.error} /> : (
-          <Chart data={traces} height={300} label={`${station.name} flow`}
-                 layout={{ yaxis: { title: "m³/s", rangemode: "tozero" }, xaxis: { type: "date" },
-                           annotations: f ? [{ x: f.issued_for_date, y: f.predicted_m3s, text: `Forecast ${fmtNumber(f.predicted_m3s)}`,
-                             showarrow: true, arrowhead: 0, arrowcolor: c.series2, ax: -50, ay: -36,
-                             font: { color: c.ink1, size: 11.5 }, bgcolor: c.surface2, bordercolor: c.borderStrong, borderpad: 4 }] : [] }} />
-        )}
-      </Card>
-
-      <Card glow title="Next-day forecast" subtitle={station.has_forecast_model ? "From the production model" : undefined}
-            action={f && <DataTypeBadge type={f.input_data_type} />}>
-        {!station.has_forecast_model ? (
-          <div className="space-y-3 text-[13px] text-ink-2">
-            <p>No forecast model for <strong className="text-ink-1">{titleCase(station.site_id)}</strong>. This site provides
-              {station.data_type === "observed_gauge" ? " measured data " : " model data "} for monitoring and anomaly detection.</p>
-            <p className="text-ink-3">Forecast models exist for Kalabagh, Sukkur and Tarbela.</p>
+    <div className="space-y-3 border-t border-line px-3.5 pb-3.5 pt-3">
+      {station.has_forecast_model ? (
+        forecast.loading ? <Loading label="Running model..." /> : forecast.error ? <ErrorBox error={forecast.error} /> : f && (
+          <div className="grid grid-cols-3 gap-2 text-[11.5px]">
+            {[["Next day", `${fmtNumber(f.predicted_m3s)}`, fmtDate(f.issued_for_date)],
+              ["Change", `${f.predicted_m3s >= f.persistence_m3s ? "+" : ""}${fmtNumber(f.predicted_m3s - f.persistence_m3s)}`, `vs ${fmtDate(f.based_on_date)}`],
+              ["Skill", model ? fmtPercent(model.metrics_test.rmse_skill_vs_persistence) : "-", "test years"]].map(([k, v, sub]) => (
+              <div key={k} className="rounded-lg border border-line bg-surface-1/70 px-2.5 py-1.5">
+                <p className="label-caps">{k}</p>
+                <p className="tabular text-[15px] font-semibold text-ink-1">{v}</p>
+                <p className="truncate text-[10px] text-ink-3">{sub}</p>
+              </div>
+            ))}
           </div>
-        ) : forecast.loading ? <Loading /> : forecast.error ? <ErrorBox error={forecast.error} /> : f && (
-          <div className="space-y-4">
-            <div>
-              <p className="label-caps">Predicted flow · {fmtDate(f.issued_for_date)}</p>
-              <p className="tabular mt-1 text-[38px] font-semibold leading-none text-ink-1">{fmtNumber(f.predicted_m3s)}
-                <span className="ml-1.5 text-[15px] font-normal text-ink-3">m³/s</span></p>
-            </div>
-            <dl className="grid grid-cols-2 gap-3 text-[12.5px]">
-              {[["Today", `${fmtNumber(f.persistence_m3s)} m³/s`, fmtDate(f.based_on_date)],
-                ["Change", `${f.predicted_m3s >= f.persistence_m3s ? "+" : ""}${fmtNumber(f.predicted_m3s - f.persistence_m3s)} m³/s`, "vs today"],
-                ["Actual", f.actual_m3s !== null ? `${fmtNumber(f.actual_m3s)} m³/s` : "not yet known", f.actual_m3s !== null ? `error ${fmtNumber(f.predicted_m3s - f.actual_m3s)}` : ""],
-                ["Model skill", model ? fmtPercent(model.metrics_test.rmse_skill_vs_persistence) : "-", "vs persistence, test"],
-              ].map(([k, v, sub]) => (
-                <div key={k} className="rounded-lg border border-line bg-surface-2/60 px-3 py-2">
-                  <dt className="label-caps">{k}</dt>
-                  <dd className="tabular mt-0.5 text-[14px] font-medium text-ink-1">{v}</dd>
-                  {sub && <dd className="text-[11px] text-ink-3">{sub}</dd>}
-                </div>
-              ))}
-            </dl>
-            <p className="text-[11.5px] text-ink-3">
-              {ALGORITHM_NAMES[f.model.algorithm]} · version {f.model.model_version} · starts from {TYPE_LABELS[f.input_data_type] || f.input_data_type}.
-              {f.within_training_period && " The model saw this date while training."}
-            </p>
-            <Link to="/forecasting" className="inline-block text-[12.5px] font-medium text-accent hover:text-ink-1">Open AI Forecasting →</Link>
-          </div>
-        )}
-      </Card>
+        )
+      ) : (
+        <p className="text-[11.5px] text-ink-3">No forecast model for this site - {station.data_type === "observed_gauge" ? "measured" : "model"} data for monitoring and anomaly detection.</p>
+      )}
+      {!series ? <Loading /> : series.error ? <ErrorBox error={series.error} /> : (
+        <Chart data={traces} height={150} label={`${station.name} flow, last 180 days`}
+               layout={{ showlegend: false, margin: { l: 4, r: 4, t: 4, b: 4 }, yaxis: { rangemode: "tozero", tickfont: { size: 10, color: c.ink3 } }, xaxis: { type: "date", tickfont: { size: 10, color: c.ink3 } } }} />
+      )}
+      {f && <p className="text-[10.5px] text-ink-3">{ALGORITHM_NAMES[f.model.algorithm]} · v{f.model.model_version} · starts from {TYPE_LABELS[f.input_data_type] || f.input_data_type}. Values in m³/s.</p>}
+      <div className="flex gap-3 text-[12px] font-medium">
+        <Link to={`/rivers?site=${station.site_id}`} className="text-accent hover:text-ink-1">River Monitoring →</Link>
+        {station.has_forecast_model && <Link to={`/forecasting?site=${station.site_id}`} className="text-accent hover:text-ink-1">AI Forecasting →</Link>}
+      </div>
     </div>
   );
 }
 
-// ---------------------------------------------------------------- bottom cards
+// ---------------------------------------------------------------- briefing
+function Briefing({ onClose, models, monitoring, anomalies, history, pipeline }) {
+  return (
+    <div className="absolute inset-0 z-40 flex items-start justify-center overflow-y-auto bg-surface-0/55 p-4 pt-20 backdrop-blur-sm"
+         onClick={(e) => e.target === e.currentTarget && onClose()} role="dialog" aria-modal="true" aria-label="Briefing">
+      <div className="hud-panel w-full max-w-6xl p-5">
+        <div className="mb-4 flex items-center justify-between">
+          <div>
+            <p className="label-caps text-accent">Briefing</p>
+            <h2 className="text-[18px] font-semibold tracking-tight">Models, monitoring and activity</h2>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-lg border border-line-strong px-3 py-1 text-[12.5px] text-ink-1 hover:border-accent/60">Close · Esc</button>
+        </div>
+        <div className="grid gap-4 md:grid-cols-2">
+          <SkillCard models={models} />
+          <MonitoringCard monitoring={monitoring} />
+          <AlertFeed anomalies={anomalies} />
+          <ActivityCard history={history} pipeline={pipeline} />
+        </div>
+        <p className="mt-4 text-[11.5px] text-ink-3">Research prototype. Next-day flow values are machine-learning estimates, not a validated flood-warning system.</p>
+      </div>
+    </div>
+  );
+}
+
+function BriefCard({ title, subtitle, link, children }) {
+  return (
+    <section className="rounded-xl border border-line bg-surface-1/70 p-4">
+      <header className="mb-3 flex items-start justify-between gap-2">
+        <div>
+          <h3 className="text-[14px] font-semibold text-ink-1">{title}</h3>
+          {subtitle && <p className="text-[11.5px] text-ink-3">{subtitle}</p>}
+        </div>
+        {link}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+const more = (to, label) => <Link to={to} className="text-[12px] font-medium text-accent hover:text-ink-1">{label} →</Link>;
+
 function SkillCard({ models }) {
   const rows = (models.data || []).filter((m) => m.selected);
   const max = Math.max(0.01, ...rows.map((m) => m.metrics_test?.rmse_skill_vs_persistence || 0));
   return (
-    <Card title="Forecast skill" subtitle='RMSE better than "tomorrow = today", test years'
-          action={<Link to="/models" className="text-[12.5px] font-medium text-accent hover:text-ink-1">Models →</Link>}>
+    <BriefCard title="Forecast skill" subtitle='RMSE better than "tomorrow = today", test years' link={more("/models", "Models")}>
       <ErrorBox error={models.error} />
       {models.loading ? <Loading /> : (
-        <ul className="space-y-4">
+        <ul className="space-y-3.5">
           {rows.map((m) => {
             const skill = m.metrics_test?.rmse_skill_vs_persistence || 0;
             return (
               <li key={m.model_id}>
                 <div className="flex items-baseline justify-between text-[12.5px]">
-                  <span className="font-medium text-ink-1">{titleCase(m.site_id)}
-                    <span className="ml-1.5 font-normal text-ink-3">{ALGORITHM_NAMES[m.algorithm]}</span></span>
+                  <span className="font-medium text-ink-1">{titleCase(m.site_id)}<span className="ml-1.5 font-normal text-ink-3">{ALGORITHM_NAMES[m.algorithm]}</span></span>
                   <span className="tabular font-semibold text-ink-1">{fmtPercent(skill)}</span>
                 </div>
                 <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-surface-3">
-                  <div className="h-full rounded-full" style={{ width: `${Math.max(2, (skill / max) * 100)}%`,
-                       background: "linear-gradient(90deg, var(--series-1), #22d3ee)" }} />
+                  <div className="h-full rounded-full" style={{ width: `${Math.max(2, (skill / max) * 100)}%`, background: "var(--series-1)" }} />
                 </div>
-                <p className="mt-1 text-[11px] text-ink-3">{m.target_data_type === "observed_gauge" ? "Measured target (WAPDA)" : "GloFAS reanalysis target"} · NSE {m.metrics_test?.nse?.toFixed(3)}</p>
+                <p className="mt-1 text-[10.5px] text-ink-3">{m.target_data_type === "observed_gauge" ? "Measured target (WAPDA)" : "GloFAS reanalysis target"} · NSE {m.metrics_test?.nse?.toFixed(3)}</p>
               </li>
             );
           })}
         </ul>
       )}
-    </Card>
+    </BriefCard>
   );
 }
 
@@ -411,40 +635,34 @@ function MonitoringCard({ monitoring }) {
   const d = monitoring.data;
   const perf = (d?.model_performance.checks || []).filter((c) => c.window_days === 30);
   return (
-    <Card title="Monitoring" subtitle="Runs with every pipeline refresh"
-          action={<Link to="/data" className="text-[12.5px] font-medium text-accent hover:text-ink-1">Details →</Link>}>
+    <BriefCard title="Monitoring" subtitle="Runs with every pipeline refresh" link={more("/data", "Details")}>
       <ErrorBox error={monitoring.error} />
       {monitoring.loading ? <Loading /> : d && (
-        <div className="space-y-4 text-[12.5px]">
-          <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-lg border border-line bg-surface-2/60 px-3 py-2">
-              <p className="label-caps">Data quality</p>
-              <div className="mt-1"><StatusPill status={d.data_quality.overall} /></div>
-            </div>
-            <div className="rounded-lg border border-line bg-surface-2/60 px-3 py-2">
-              <p className="label-caps">Model performance</p>
-              <div className="mt-1"><StatusPill status={d.model_performance.overall} /></div>
-            </div>
+        <div className="space-y-3 text-[12.5px]">
+          <div className="grid grid-cols-2 gap-2.5">
+            {[["Data quality", d.data_quality.overall], ["Model performance", d.model_performance.overall]].map(([k, v]) => (
+              <div key={k} className="rounded-lg border border-line bg-surface-2/60 px-3 py-2">
+                <p className="label-caps">{k}</p><div className="mt-1"><StatusPill status={v} /></div>
+              </div>
+            ))}
           </div>
-          <div>
-            <p className="label-caps mb-1.5">Live skill, last 30 days</p>
-            <ul className="space-y-1.5">
-              {perf.map((c) => (
-                <li key={c.site_id} className="flex items-center justify-between gap-2">
-                  <span className="text-ink-1">{titleCase(c.site_id)}</span>
-                  <span className="flex items-center gap-3">
-                    <span className="tabular text-ink-2">{c.skill_vs_persistence !== null ? fmtPercent(c.skill_vs_persistence) : "-"}</span>
-                    <StatusPill status={c.status} />
-                  </span>
-                </li>
-              ))}
-              {perf.length === 0 && <li className="text-ink-3">No scored forecasts yet.</li>}
-            </ul>
-          </div>
-          <p className="text-[11px] text-ink-3">Checked {fmtDateTime(d.data_quality.checked_at)}</p>
+          <p className="label-caps">Live skill, last 30 days</p>
+          <ul className="space-y-1.5">
+            {perf.map((c) => (
+              <li key={c.site_id} className="flex items-center justify-between gap-2">
+                <span className="text-ink-1">{titleCase(c.site_id)}</span>
+                <span className="flex items-center gap-3">
+                  <span className="tabular text-ink-2">{c.skill_vs_persistence !== null ? fmtPercent(c.skill_vs_persistence) : "-"}</span>
+                  <StatusPill status={c.status} />
+                </span>
+              </li>
+            ))}
+            {perf.length === 0 && <li className="text-ink-3">No scored forecasts yet.</li>}
+          </ul>
+          <p className="text-[10.5px] text-ink-3">Checked {fmtDateTime(d.data_quality.checked_at)}</p>
         </div>
       )}
-    </Card>
+    </BriefCard>
   );
 }
 
@@ -454,8 +672,7 @@ function groupRuns(list) {
   const runs = [];
   sorted.forEach((a) => {
     const prev = runs.at(-1);
-    if (prev && prev.site_id === a.site_id && prev.method === a.method && prev.flag === a.flag
-        && daysBetween(prev.end, a.date) === 1) {
+    if (prev && prev.site_id === a.site_id && prev.method === a.method && prev.flag === a.flag && daysBetween(prev.end, a.date) === 1) {
       prev.end = a.date; prev.days += 1; prev.in_flood_event ||= a.in_flood_event;
       prev.peak = Math.max(prev.peak ?? -Infinity, a.value ?? -Infinity);
     } else {
@@ -466,20 +683,20 @@ function groupRuns(list) {
 }
 
 function AlertFeed({ anomalies }) {
-  const items = useMemo(() => groupRuns(anomalies.data?.anomalies || []).slice(0, 7), [anomalies.data]);
+  const items = useMemo(() => groupRuns(anomalies.data?.anomalies || []).slice(0, 6), [anomalies.data]);
   return (
-    <Card title="Alert feed" subtitle="Most recent unusual days"
-          action={<Link to="/overview" className="text-[12.5px] font-medium text-accent hover:text-ink-1">All →</Link>}>
+    <BriefCard title="Alert feed" subtitle="Most recent unusual days" link={more("/overview", "All")}>
       <ErrorBox error={anomalies.error} />
       {anomalies.loading ? <Loading /> : (
-        <ol className="relative space-y-3 border-l border-line-strong pl-4">
+        <ol className="relative space-y-2.5 border-l border-line-strong pl-4">
           {items.map((a) => (
             <li key={`${a.site_id}-${a.start}-${a.method}-${a.flag}`} className="relative">
-              <span className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full border-2 border-surface-1"
-                    style={{ background: a.method === "isolation_forest" ? "var(--satellite)" : "var(--warn)" }} aria-hidden="true" />
+              {/* Isolation Forest = hollow diamond, cleaning rule = solid square: never colour alone */}
+              <span className={`absolute -left-[21px] top-1 h-2.5 w-2.5 ${a.method === "isolation_forest" ? "rotate-45 border-2" : ""}`}
+                    style={a.method === "isolation_forest" ? { borderColor: "var(--satellite)", background: "var(--surface-1)" } : { background: "var(--warn)" }} aria-hidden="true" />
               <p className="text-[12.5px] text-ink-1"><span className="font-semibold">{titleCase(a.site_id)}</span>
                 <span className="ml-1.5 text-ink-3">{a.days > 1 ? `${fmtDate(a.start)} - ${fmtDate(a.end)} · ${a.days} days` : fmtDate(a.start)}</span></p>
-              <p className="text-[11.5px] text-ink-2">
+              <p className="text-[11px] text-ink-2">
                 {a.method === "isolation_forest" ? "Isolation Forest" : `Rule: ${titleCase(a.flag)}`}
                 {a.in_flood_event ? " · inside a flood event" : ""}
                 {Number.isFinite(a.peak) ? ` · ${a.days > 1 ? "up to " : ""}${fmtNumber(a.peak)} m³/s` : ""}
@@ -488,7 +705,7 @@ function AlertFeed({ anomalies }) {
           ))}
         </ol>
       )}
-    </Card>
+    </BriefCard>
   );
 }
 
@@ -496,22 +713,22 @@ function ActivityCard({ history, pipeline }) {
   // Times come with different UTC offsets, so compare them as dates, not as text.
   const events = (history.data || []).slice().sort((a, b) => new Date(b.time) - new Date(a.time)).slice(0, 6);
   return (
-    <Card title="Pipeline activity" subtitle={pipeline.data ? `Model version ${pipeline.data.latest_model_version}` : "Data refresh steps"}
-          action={<Link to="/models" className="text-[12.5px] font-medium text-accent hover:text-ink-1">MLOps →</Link>}>
+    <BriefCard title="Pipeline activity" subtitle={pipeline.data ? `Model version ${pipeline.data.latest_model_version}` : "Data refresh steps"}
+               link={more("/models", "MLOps")}>
       <ErrorBox error={history.error} />
       {history.loading ? <Loading /> : (
-        <ol className="space-y-3">
+        <ol className="space-y-2.5">
           {events.map((e) => (
             <li key={`${e.time}-${e.step}`} className="flex gap-3">
-              <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-ok" aria-hidden="true" />
+              <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-ok" aria-hidden="true" />
               <div className="min-w-0">
                 <p className="text-[12.5px] text-ink-1">{e.step}</p>
-                <p className="truncate text-[11px] text-ink-3" title={e.detail}>{fmtDateTime(e.time)} · {e.detail}</p>
+                <p className="truncate text-[10.5px] text-ink-3" title={e.detail}>{fmtDateTime(e.time)} · {e.detail}</p>
               </div>
             </li>
           ))}
         </ol>
       )}
-    </Card>
+    </BriefCard>
   );
 }

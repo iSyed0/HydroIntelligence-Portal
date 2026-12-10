@@ -11,7 +11,8 @@ import { TYPE_LABELS, dashFor, splitByType } from "../series";
 
 export default function Forecasting() {
   const stations = useApi(api.stations);
-  const [siteId, setSiteId] = useState("kalabagh");
+  // ?site=<id> in the address (e.g. from the Command Center) opens that site.
+  const [siteId, setSiteId] = useState(() => new URLSearchParams(window.location.search).get("site") || "kalabagh");
   const withModels = (stations.data || []).filter((s) => s.has_forecast_model);
   const station = withModels.find((s) => s.site_id === siteId);
 

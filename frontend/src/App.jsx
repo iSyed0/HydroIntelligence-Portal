@@ -21,8 +21,9 @@ export default function App() {
   return (
     <Suspense fallback={<Loading label="Loading page..." />}>
       <Routes>
+        {/* Command Center is a full-screen map with its own floating panels (no page frame). */}
+        <Route index element={<CommandCenter />} />
         <Route element={<Layout />}>
-          <Route index element={<CommandCenter />} />
           <Route path="overview" element={<Overview />} />
           <Route path="models" element={<ModelsOps />} />
           <Route path="rivers" element={<RiverMonitoring />} />

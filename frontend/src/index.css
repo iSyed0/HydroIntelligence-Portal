@@ -104,6 +104,18 @@ body {
   background: linear-gradient(90deg, transparent, rgb(34 211 238 / 0.55), transparent);
 }
 
+/* Floating HUD panel over the full-screen map (Command Center). More opaque than .panel so
+   text stays readable over rivers and flood layers. */
+.hud-panel {
+  background: rgb(11 17 30 / 0.80);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgb(34 211 238 / 0.16);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 0.45);
+  border-radius: 14px;
+}
+.vertical-tab { writing-mode: vertical-rl; transform: rotate(180deg); }
+
 .label-caps {
   font-size: 10.5px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3);
 }

@@ -22,7 +22,8 @@ function periodRange(period, station) {
 
 export default function RiverMonitoring() {
   const stations = useApi(api.stations);
-  const [siteId, setSiteId] = useState("kalabagh");
+  // ?site=<id> in the address (e.g. from the Command Center) opens that site.
+  const [siteId, setSiteId] = useState(() => new URLSearchParams(window.location.search).get("site") || "kalabagh");
   const station = stations.data?.find((s) => s.site_id === siteId);
 
   return (

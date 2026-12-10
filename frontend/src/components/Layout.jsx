@@ -5,7 +5,7 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { api } from "../api";
 import ErrorBoundary from "./ErrorBoundary.jsx";
 
-const ICONS = {
+export const ICONS = {
   command: "M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l7-7M15 5h4v4",
   overview: "M3 12h7V3H3v9Zm0 9h7v-7H3v7Zm11 0h7v-9h-7v9Zm0-18v7h7V3h-7Z",
   rivers: "M2 17c3 0 3-2 6-2s3 2 6 2 3-2 6-2M2 11c3 0 3-2 6-2s3 2 6 2 3-2 6-2",
@@ -16,7 +16,7 @@ const ICONS = {
   external: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
 };
 
-const GROUPS = [
+export const GROUPS = [
   { title: "Operations", pages: [
     { to: "/", label: "Command Center", icon: ICONS.command },
     { to: "/rivers", label: "River Monitoring", icon: ICONS.rivers },
@@ -38,7 +38,7 @@ export const TOOL_LINKS = [
   { label: "Airflow", href: import.meta.env.VITE_AIRFLOW_URL || "http://localhost:8081", note: "Schedules (Docker)" },
 ];
 
-function Icon({ path, className = "h-[18px] w-[18px]" }) {
+export function Icon({ path, className = "h-[18px] w-[18px]" }) {
   return (
     <svg viewBox="0 0 24 24" className={`${className} shrink-0`} fill="none" stroke="currentColor"
          strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -63,7 +63,7 @@ export function Logo({ size = "h-9 w-9" }) {
 }
 
 // Pakistan Standard Time clock (the basin's local time), updated every second.
-function Clock() {
+export function Clock() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
@@ -80,7 +80,7 @@ function Clock() {
 }
 
 // Checks /health now and every minute. Click it to see any problems in plain language.
-function ApiStatus() {
+export function ApiStatus() {
   const [state, setState] = useState({ loading: true });
   const [open, setOpen] = useState(false);
   useEffect(() => {
