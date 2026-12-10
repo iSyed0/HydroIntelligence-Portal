@@ -139,8 +139,9 @@ build it once (about 30-60 minutes) and run the platform, follow the
 **[Setup and Operations Guide](docs/GUIDE.md)**:
 
 ```powershell
-.\scripts\start_dev.ps1              # API + dashboard on your machine
-docker compose up -d --build         # or: everything in Docker (dashboard on :8080)
+.\run_portal.bat                     # one click: starts Docker + everything, opens the portal (:8080)
+.\run_portal.bat stop                # stop it (data is kept)
+.\scripts\start_dev.ps1              # or: API + dashboard on your machine, without Docker
 ```
 
 | Service | Local | Docker |
