@@ -1,80 +1,46 @@
 @import "tailwindcss";
 
 /* ------------------------------------------------------------------
-   Colour tokens. Every colour in the app (and in the charts) comes from
-   here, so light and dark mode change in one place.
-   - series-1     : model predictions / main chart series (blue)
-   - series-2     : second comparison series (orange)
-   - modelled     : badge colour for modelled / reanalysis data
-   - observed     : badge colour for measured gauge data
-   Text never uses a series colour - only the ink tokens.
+   HydroAI control-room theme (dark).
+   Every colour in the app (and in the charts) comes from these tokens.
+
+   Data colours (validated for colour-blind separation on the navy card
+   surface: lightness band, chroma, CVD and contrast checks all pass):
+   - series-1  : main chart series / model predictions (blue)
+   - series-2  : second comparison series (orange)
+   - modelled  : modelled / reanalysis data (amber)
+   - observed  : measured gauge data (green-teal)
+   - satellite : satellite-derived data (violet)
+   The cyan `accent` is for interface chrome only (navigation, focus, glow),
+   never for data. Text never uses a series colour - only the ink tokens.
    ------------------------------------------------------------------ */
 :root {
-  color-scheme: light;
-  --surface-0: #f4f4f1;
-  --surface-1: #fcfcfb;
-  --surface-2: #efeeea;
-  --border: #e2e1dc;
-  --grid: #e7e6e1;
-  --ink-1: #0b0b0b;
-  --ink-2: #52514e;
-  --ink-3: #75736d;
-  --series-1: #2a78d6;
-  --series-2: #eb6834;
-  --modelled: #eda100;
-  --observed: #1baf7a;
-  --satellite: #6250d6;
-  --flood: #2a78d6;
-  --warning-bg: #fdf3dc;
-  --warning-ink: #6b4a00;
-  --danger-bg: #fbe3e2;
-  --danger-ink: #8a1f1e;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --surface-0: #121211;
-    --surface-1: #1a1a19;
-    --surface-2: #232321;
-    --border: #2f2f2c;
-    --grid: #2b2b29;
-    --ink-1: #f0efec;
-    --ink-2: #c3c2b7;
-    --ink-3: #9a988f;
-    --series-1: #3987e5;
-    --series-2: #d95926;
-    --modelled: #c98500;
-    --observed: #199e70;
-    --satellite: #9085e9;
-    --flood: #3987e5;
-    --warning-bg: #3a2d0c;
-    --warning-ink: #f3d58a;
-    --danger-bg: #3d1717;
-    --danger-ink: #f3b0af;
-  }
-}
-
-:root[data-theme="dark"] {
   color-scheme: dark;
-  --surface-0: #121211;
-  --surface-1: #1a1a19;
-  --surface-2: #232321;
-  --border: #2f2f2c;
-  --grid: #2b2b29;
-  --ink-1: #f0efec;
-  --ink-2: #c3c2b7;
-  --ink-3: #9a988f;
+  --surface-0: #060b16;
+  --surface-1: #0c1526;
+  --surface-2: #132036;
+  --surface-3: #1a2a45;
+  --border: #1d2c47;
+  --border-strong: #2a3d60;
+  --grid: #172540;
+  --ink-1: #e8eef8;
+  --ink-2: #a8b5cb;
+  --ink-3: #7f8ca6;
+  --accent: #22d3ee;
+  --accent-soft: rgb(34 211 238 / 0.12);
   --series-1: #3987e5;
   --series-2: #d95926;
   --modelled: #c98500;
   --observed: #199e70;
   --satellite: #9085e9;
   --flood: #3987e5;
-  --warning-bg: #3a2d0c;
+  --warning-bg: #33260a;
   --warning-ink: #f3d58a;
-  --danger-bg: #3d1717;
-  --danger-ink: #f3b0af;
+  --danger-bg: #3a1420;
+  --danger-ink: #f6b0b8;
+  --ok: #199e70;
+  --warn: #c98500;
+  --bad: #e34948;
 }
 
 /* Expose the tokens to Tailwind as classes like bg-surface-1, text-ink-2, border-line. */
@@ -82,11 +48,16 @@
   --color-surface-0: var(--surface-0);
   --color-surface-1: var(--surface-1);
   --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
   --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
   --color-ink-1: var(--ink-1);
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
   --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
   --color-modelled: var(--modelled);
   --color-observed: var(--observed);
   --color-satellite: var(--satellite);
@@ -94,11 +65,24 @@
   --color-warning-ink: var(--warning-ink);
   --color-danger-bg: var(--danger-bg);
   --color-danger-ink: var(--danger-ink);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
   --font-sans: "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", "Consolas", ui-monospace, monospace;
 }
 
+html { background: var(--surface-0); }
+
 body {
-  background: var(--surface-0);
+  /* Faint radial glows + a fine grid: the "operations room" backdrop. */
+  background:
+    radial-gradient(1200px 600px at 85% -10%, rgb(57 135 229 / 0.10), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, rgb(34 211 238 / 0.06), transparent 60%),
+    linear-gradient(rgb(255 255 255 / 0.018) 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(90deg, rgb(255 255 255 / 0.018) 1px, transparent 1px) 0 0 / 32px 32px,
+    var(--surface-0);
+  background-attachment: fixed;
   color: var(--ink-1);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
@@ -106,12 +90,55 @@ body {
 
 .tabular { font-variant-numeric: tabular-nums; }
 
-/* MapLibre popups follow the theme too. */
+@layer components {
+/* Glass panel used by cards and map overlays. */
+.panel {
+  background: linear-gradient(180deg, rgb(19 32 54 / 0.72), rgb(12 21 38 / 0.82));
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 8px 24px rgb(0 0 0 / 0.25);
+  backdrop-filter: blur(10px);
+}
+.panel-glow { position: relative; }
+.panel-glow::before {          /* thin cyan line along the top edge */
+  content: ""; position: absolute; inset: -1px -1px auto -1px; height: 1px; border-radius: inherit;
+  background: linear-gradient(90deg, transparent, rgb(34 211 238 / 0.55), transparent);
+}
+
+.label-caps {
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3);
+}
+}
+
+/* Live indicator: a dot with an expanding ring. Respects reduced-motion settings. */
+.pulse { position: relative; }
+.pulse::after {
+  content: ""; position: absolute; inset: 0; border-radius: 9999px; background: currentColor;
+  animation: pulse-ring 2s ease-out infinite;
+}
+@keyframes pulse-ring { 0% { transform: scale(1); opacity: 0.6; } 100% { transform: scale(2.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pulse::after { animation: none; } }
+
+/* Thin dark scrollbars. */
+* { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+
+/* Native form controls in the dark theme. */
+input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(0.8); }
+
+/* MapLibre popups and controls follow the theme. */
 .maplibregl-popup-content {
-  background: var(--surface-1) !important;
+  background: var(--surface-2) !important;
   color: var(--ink-1);
-  border-radius: 8px !important;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18) !important;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px !important;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.45) !important;
   font-size: 13px;
 }
-.maplibregl-popup-tip { border-top-color: var(--surface-1) !important; border-bottom-color: var(--surface-1) !important; }
+.maplibregl-popup-tip { border-top-color: var(--surface-2) !important; border-bottom-color: var(--surface-2) !important; }
+.maplibregl-popup-close-button { color: var(--ink-2); }
+.maplibregl-ctrl-group { background: var(--surface-2) !important; border: 1px solid var(--border-strong); }
+.maplibregl-ctrl-group button + button { border-top-color: var(--border-strong) !important; }
+.maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(0.85); }
+.maplibregl-ctrl-attrib { background: rgb(12 21 38 / 0.8) !important; color: var(--ink-3); }
+.maplibregl-ctrl-attrib a { color: var(--ink-2) !important; }
+.maplibregl-ctrl-attrib-button { filter: invert(0.85); }
+.maplibregl-ctrl-scale { background: rgb(12 21 38 / 0.7); color: var(--ink-2); border-color: var(--ink-3); }

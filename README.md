@@ -18,7 +18,7 @@ next-day flow estimates and anomaly detection → web dashboard with charts and 
 ![Status](https://img.shields.io/badge/status-research%20prototype-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-<img src="docs/images/overview.png" alt="HydroAI dashboard overview" width="100%">
+<img src="docs/images/command.png" alt="HydroAI Command Center: basin map, river sites, KPIs" width="100%">
 
 </div>
 
@@ -48,11 +48,22 @@ next-day flow estimates and anomaly detection → web dashboard with charts and 
 
 ## Screenshots
 
-| River monitoring | AI forecasting |
+A dark "control-room" portal with seven pages:
+
+| Page | What it shows |
+|---|---|
+| **Command Center** | Basin map, every river site with latest flow and trend, next-day forecast, skill, monitoring, alerts, pipeline activity |
+| **River Monitoring** | Daily flow / reservoir level with catchment rain, quality flags and model predictions |
+| **Flood Mapping** | 2022 satellite flood water, 26 recorded flood events, rivers, catchments |
+| **AI Forecasting** | Run the production model for any date; compare with persistence and the actual value |
+| **Models & MLOps** | Leaderboard per site, live performance, forecast log, pipeline schedule, links to MLflow / Airflow |
+| **Basin Overview** · **Data Management** | Headline numbers, data sources, layer freshness, data-quality checks |
+
+| Models & MLOps | Flood mapping |
 |:---:|:---:|
+| <img src="docs/images/models.png" alt="Models and MLOps page"> | <img src="docs/images/floodmap.png" alt="Flood mapping page"> |
+| **River monitoring** | **AI forecasting** |
 | <img src="docs/images/rivers.png" alt="River monitoring page"> | <img src="docs/images/forecasting.png" alt="AI forecasting page"> |
-| **Flood mapping** | **Data management and monitoring** |
-| <img src="docs/images/floodmap.png" alt="Flood mapping page"> | <img src="docs/images/data.png" alt="Data management page"> |
 
 ## Architecture
 

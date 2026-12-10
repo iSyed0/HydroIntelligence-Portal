@@ -1,4 +1,4 @@
-// A Plotly chart that follows the app's colour tokens (light and dark mode).
+// A Plotly chart that follows the app's colour tokens (dark control-room theme).
 // Pages pass plain Plotly `data` and `layout`; this component adds the shared style:
 // transparent background, recessive grid, readable hover labels, legend on top.
 import { useEffect, useRef, useState } from "react";
@@ -8,10 +8,11 @@ export function readColors() {
   const css = getComputedStyle(document.documentElement);
   const get = (name) => css.getPropertyValue(name).trim();
   return {
-    surface: get("--surface-1"), border: get("--border"), grid: get("--grid"),
+    surface: get("--surface-1"), surface2: get("--surface-2"), border: get("--border"), grid: get("--grid"),
     ink1: get("--ink-1"), ink2: get("--ink-2"), ink3: get("--ink-3"),
     series1: get("--series-1"), series2: get("--series-2"),
     modelled: get("--modelled"), observed: get("--observed"), flood: get("--flood"),
+    satellite: get("--satellite"), accent: get("--accent"), bad: get("--bad"), borderStrong: get("--border-strong"),
   };
 }
 
@@ -52,7 +53,7 @@ export default function Chart({ data, layout = {}, height = 320, label }) {
       font: { family: "Inter, Segoe UI, system-ui, sans-serif", color: c.ink2, size: 12 },
       margin: { l: 8, r: 8, t: 8, b: 8 },
       hovermode: "x unified",
-      hoverlabel: { bgcolor: c.surface, bordercolor: c.border, font: { color: c.ink1, size: 12 } },
+      hoverlabel: { bgcolor: c.surface2, bordercolor: c.borderStrong, font: { color: c.ink1, size: 12 } },
       legend: { orientation: "h", x: 0, y: 1.02, yanchor: "bottom", font: { color: c.ink2, size: 12 } },
       showlegend: data.length > 1,
       ...layout,

@@ -38,7 +38,7 @@ export default function Overview() {
 
   return (
     <>
-      <PageTitle title="Overview"
+      <PageTitle eyebrow="Data" title="Basin Overview"
                  description="Indus River Basin at a glance. Values are the latest AVAILABLE in the database - the data is historical, not a live feed." />
       <ErrorBox error={stations.error} />
       {stations.loading && <Loading />}

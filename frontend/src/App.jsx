@@ -5,7 +5,9 @@ import { Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout.jsx";
 import { Loading } from "./components/ui.jsx";
 
+const CommandCenter = lazy(() => import("./pages/CommandCenter.jsx"));
 const Overview = lazy(() => import("./pages/Overview.jsx"));
+const ModelsOps = lazy(() => import("./pages/ModelsOps.jsx"));
 const RiverMonitoring = lazy(() => import("./pages/RiverMonitoring.jsx"));
 const Forecasting = lazy(() => import("./pages/Forecasting.jsx"));
 const FloodMapping = lazy(() => import("./pages/FloodMapping.jsx"));
@@ -20,7 +22,9 @@ export default function App() {
     <Suspense fallback={<Loading label="Loading page..." />}>
       <Routes>
         <Route element={<Layout />}>
-          <Route index element={<Overview />} />
+          <Route index element={<CommandCenter />} />
+          <Route path="overview" element={<Overview />} />
+          <Route path="models" element={<ModelsOps />} />
           <Route path="rivers" element={<RiverMonitoring />} />
           <Route path="forecasting" element={<Forecasting />} />
           <Route path="flood-map" element={<FloodMapping />} />

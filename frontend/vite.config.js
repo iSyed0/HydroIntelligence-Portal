@@ -1,5 +1,5 @@
 // Vite settings for the HydroAI dashboard.
-// During development, requests to /api and /health are forwarded ("proxied") to the
+// During development, requests to /api, /health and the API docs (/docs) are forwarded ("proxied") to the
 // FastAPI backend on port 8000, so the browser only ever talks to one address.
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
@@ -14,6 +14,6 @@ export default defineConfig({
   build: { chunkSizeWarningLimit: 1300 },
   server: {
     port: 5173,
-    proxy: { "/api": API, "/health": API },
+    proxy: { "/api": API, "/health": API, "/docs": API, "/openapi.json": API },
   },
 });

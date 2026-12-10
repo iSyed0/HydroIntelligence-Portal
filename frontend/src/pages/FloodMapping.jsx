@@ -1,35 +1,12 @@
 // Page 4 - Flood Mapping: interactive MapLibre map with the 2022 satellite flood extent,
 // recorded flood events, catchments, rivers and river sites. Click anything for details.
 import { useEffect, useRef, useState } from "react";
-import * as maplibregl from "maplibre-gl";
-import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
-import "maplibre-gl/dist/maplibre-gl.css";
-
-// MapLibre draws data in a background "worker" script it looks for next to its own file.
-// Vite moves that file while bundling, so tell MapLibre exactly where the worker is.
-maplibregl.setWorkerUrl(workerUrl);
 import { api } from "../api";
 import { readColors } from "../components/Chart.jsx";
 import { PageTitle } from "../components/Layout.jsx";
+import { ALERT_COLORS, BASEMAP, INDUS_BOUNDS, RIVER_COLOR, maplibregl, pointerOn, popupContent } from "../components/mapStyle.js";
 import { Card, ErrorBox, Loading, Note } from "../components/ui.jsx";
 import { fmtDate, fmtNumber, titleCase } from "../format";
-
-// Background map tiles. Default: OpenStreetMap's free tile server - fine for local use,
-// but its usage policy does not allow heavy or public-site use. For a public deployment
-// set your own provider in frontend/.env:
-//   VITE_BASEMAP_TILES=https://your-provider/{z}/{x}/{y}.png
-//   VITE_BASEMAP_ATTRIBUTION=© Your provider, © OpenStreetMap contributors
-const BASEMAP = {
-  version: 8,
-  sources: {
-    osm: { type: "raster", tileSize: 256, maxzoom: 19,
-           tiles: [import.meta.env.VITE_BASEMAP_TILES || "https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-           attribution: import.meta.env.VITE_BASEMAP_ATTRIBUTION || "© OpenStreetMap contributors" },
-  },
-  layers: [{ id: "osm", type: "raster", source: "osm", paint: { "raster-saturation": -0.6, "raster-opacity": 0.85 } }],
-};
-const INDUS_BOUNDS = [[60.5, 23.5], [82.5, 37.5]];
-const ALERT_COLORS = { Green: "#1baf7a", Orange: "#eda100", Red: "#e34948" };   // GDACS's own alert names
 
 const LAYERS = [
   { id: "flood-extent", label: "Flood water, Jul-Aug 2022 (satellite)", swatch: "fill" },
@@ -38,30 +15,6 @@ const LAYERS = [
   { id: "rivers", label: "Rivers (HydroSHEDS)", swatch: "line" },
   { id: "catchments", label: "Catchment outlines", swatch: "dash" },
 ];
-
-// Popup contents are built with DOM nodes (textContent), never HTML strings, so text
-// from the data can never inject code into the page.
-function popupContent(title, rows, link) {
-  const root = document.createElement("div");
-  const h = document.createElement("p");
-  h.style.cssText = "font-weight:600;margin:0 0 6px";
-  h.textContent = title;
-  root.appendChild(h);
-  rows.filter(([, v]) => v !== null && v !== undefined && v !== "").forEach(([k, v]) => {
-    const p = document.createElement("p");
-    p.style.cssText = "margin:2px 0;color:var(--ink-2)";
-    p.textContent = `${k}: ${v}`;
-    root.appendChild(p);
-  });
-  if (link) {
-    const a = document.createElement("a");
-    a.href = link; a.target = "_blank"; a.rel = "noopener noreferrer";
-    a.textContent = "Event report (GDACS) ↗";
-    a.style.cssText = "display:inline-block;margin-top:6px;color:var(--series-1)";
-    root.appendChild(a);
-  }
-  return root;
-}
 
 export default function FloodMapping() {
   const container = useRef(null);
@@ -99,7 +52,7 @@ export default function FloodMapping() {
         m.addLayer({ id: "flood-extent", type: "fill", source: "flood-extent",
                      paint: { "fill-color": colors.flood, "fill-opacity": 0.55 } });
         m.addLayer({ id: "rivers", type: "line", source: "rivers",
-                     paint: { "line-color": "#256abf",
+                     paint: { "line-color": RIVER_COLOR,
                               "line-width": ["interpolate", ["linear"], ["get", "upland_skm"], 5000, 0.8, 100000, 2, 800000, 4] } });
         m.addLayer({ id: "flood-events", type: "circle", source: "flood-events",
                      paint: { "circle-radius": 7, "circle-stroke-width": 2, "circle-stroke-color": colors.surface,
@@ -116,8 +69,8 @@ export default function FloodMapping() {
             const f = e.features[0];
             new maplibregl.Popup({ maxWidth: "300px" }).setLngLat(e.lngLat).setDOMContent(build(f.properties)).addTo(m);
           });
-          m.on("mouseenter", layer, () => { m.getCanvas().style.cursor = "pointer"; });
-          m.on("mouseleave", layer, () => { m.getCanvas().style.cursor = ""; });
+          pointerOn(m, layer);
+
         };
         popup("stations", (p) => popupContent(p.name, [
           ["Data", p.data_type === "observed_gauge" ? "Measured (WAPDA)" : "Modelled (GloFAS grid point)"],
@@ -153,7 +106,7 @@ export default function FloodMapping() {
 
   const swatch = (kind) => {
     if (kind === "fill") return <span className="h-3.5 w-3.5 rounded-sm" style={{ background: colors.flood, opacity: 0.7 }} />;
-    if (kind === "line") return <span className="h-[3px] w-4 rounded" style={{ background: "#256abf" }} />;
+    if (kind === "line") return <span className="h-[3px] w-4 rounded" style={{ background: RIVER_COLOR }} />;
     if (kind === "dash") return <span className="w-4 border-t-2 border-dashed" style={{ borderColor: colors.ink2 }} />;
     if (kind === "alerts") return <span className="flex gap-0.5">{Object.values(ALERT_COLORS).map((c) =>
       <span key={c} className="h-2.5 w-2.5 rounded-full" style={{ background: c }} />)}</span>;
@@ -167,7 +120,7 @@ export default function FloodMapping() {
       <PageTitle title="Flood Mapping"
                  description="Satellite-detected flood water from the 2022 floods, recorded flood events since 1997, and the river sites and catchments used by the models. Click any feature for details." />
       <div className="grid gap-6 xl:grid-cols-[1fr_320px]">
-        <div className="relative h-[620px] overflow-hidden rounded-xl border border-line">
+        <div className="panel relative h-[640px] overflow-hidden rounded-2xl">
           <div ref={container} className="h-full w-full" aria-label="Flood map of the Indus River Basin" />
           {status.loading && <div className="absolute inset-0 flex items-center justify-center bg-surface-1/70">
             <Loading label="Loading map layers..." /></div>}
