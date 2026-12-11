@@ -184,12 +184,9 @@ Every routine run (with downloads) also forecasts **tomorrow** at Kalabagh and S
 
 `.github/workflows/ci.yml` runs on every push. It runs the unit tests, compiles all Python
 files, builds the dashboard and builds the Docker images. The database tests skip themselves
-on GitHub, where there is no data. To use it, create a GitHub repository and push:
-
-```powershell
-git remote add origin https://github.com/<your-account>/hydroai.git
-git push -u origin main
-```
+on GitHub, where there is no data. The project's repository is
+https://github.com/iSyed0/HydroIntelligence-Portal - every `git push` to it runs the checks
+(results under the repository's **Actions** tab).
 
 ## Tests
 

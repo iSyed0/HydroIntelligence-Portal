@@ -131,8 +131,8 @@ Kalabagh +16 % and Sukkur +60 %. Sudden flood peaks are still predicted about a 
 ## Quick start
 
 ```powershell
-git clone https://github.com/<your-account>/hydroai.git
-cd hydroai
+git clone https://github.com/iSyed0/HydroIntelligence-Portal.git
+cd HydroIntelligence-Portal
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 Copy-Item .env.example .env          # then set your PostgreSQL password and Mapbox token (pk.) in .env
