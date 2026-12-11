@@ -65,4 +65,5 @@ export const api = {
   pipelineHistory: () => request("/api/v1/pipeline/history"),
   quality: () => request("/api/v1/quality/summary"),
   monitoring: () => request("/api/v1/monitoring"),
+  tomorrow: () => request("/api/v1/forecasts/tomorrow"),
 };

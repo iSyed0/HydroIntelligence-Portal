@@ -15,10 +15,10 @@ from sqlalchemy import Connection
 from app.database.session import get_connection
 from app.schemas import (AnomalyList, DischargePrediction, DischargePredictionRequest, FeatureCollection,
                          ModelRun, Monitoring, ObservationSeries, PipelineEvent, PipelineStatus, PredictionSeries,
-                         QualitySummary, RainfallSeries, Station)
+                         QualitySummary, RainfallSeries, Station, TomorrowForecast)
 from app.services import BadRequestError
-from app.services import (anomalies, management, maps, monitoring, observations, pipeline, predictions, rainfall,
-                          stations)
+from app.services import (anomalies, live, management, maps, monitoring, observations, pipeline, predictions,
+                          rainfall, stations)
 
 router = APIRouter(prefix="/api/v1")
 DB = Annotated[Connection, Depends(get_connection)]
@@ -62,6 +62,12 @@ def get_predictions(db: DB, site_id: str,
              summary="Run the site's selected model to predict next-day flow")
 def post_discharge_prediction(db: DB, request: DischargePredictionRequest):
     return predictions.predict_discharge(db, request.site_id, request.based_on_date)
+
+
+@router.get("/forecasts/tomorrow", response_model=TomorrowForecast, tags=["Predictions"],
+            summary="Live forecast for tomorrow (Kalabagh, Sukkur), with GloFAS's forecast and the track record")
+def get_tomorrow(db: DB):
+    return live.get_tomorrow(db)
 
 
 @router.get("/anomalies", response_model=AnomalyList, tags=["Anomalies"],

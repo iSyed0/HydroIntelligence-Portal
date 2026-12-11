@@ -10,6 +10,7 @@ Routine run (default) - refresh recent data and rebuild the data layers:
   1. download recent GloFAS operational discharge  (1 Jun 2025 to yesterday)
   2. download this year's ERA5 weather              (Open-Meteo)
   3. download this year's NASA POWER weather
+  3b. download today's forecast inputs: ECMWF weather forecast + GloFAS discharge forecast
   4. load all three into the raw (Bronze) tables
   5. build the cleaned (Silver) layer
   6. build the features (Gold) layer - the latest row is what forecasts start from
@@ -22,6 +23,11 @@ Retraining (only with --retrain), kept separate from the routine run on purpose:
 Always last:
  10. log today's forecasts with the production model and score earlier forecasts against
      the actual values that have arrived -> ml.forecast_log, ml.performance_checks
+ 11. live forecast for TOMORROW (Kalabagh, Sukkur): step-by-step from the last real flow, with
+     ERA5 + ECMWF forecast weather -> ml.live_forecasts (only when downloading)
+
+With --retrain the step-by-step method is also backtested on the test years
+(outputs/metrics/live_backtest.json).
 
 Not refreshed automatically: the WAPDA workbook, HydroSHEDS, flood maps and GDACS events
 change rarely - run fetch_open_files.py and their loaders by hand when needed.
@@ -57,6 +63,7 @@ def steps(download: bool, retrain: bool) -> list[tuple[str, list[str]]]:
              [f"{INGEST}/fetch_openmeteo_weather.py", "--start", year_start, "--end", yesterday]),
             ("Download NASA POWER weather (this year)",
              [f"{INGEST}/fetch_nasa_power.py", "--start", year_start, "--end", yesterday]),
+            ("Download forecast inputs (ECMWF weather, GloFAS forecast)", [f"{INGEST}/fetch_forecasts.py"]),
         ]
     plan += [
         ("Load GloFAS discharge", [f"{INGEST}/load_discharge_to_db.py"]),
@@ -70,9 +77,12 @@ def steps(download: bool, retrain: bool) -> list[tuple[str, list[str]]]:
         plan += [
             ("Train forecasting models", ["ai-ml/forecasting/train_next_day.py"]),
             ("Detect anomalies (Isolation Forest)", ["ai-ml/anomaly_detection/detect_anomalies.py"]),
+            ("Backtest live forecast method", ["ai-ml/forecasting/backtest_live.py"]),
         ]
     # Last: forecast from the newest data with the production model, and score earlier forecasts.
     plan.append(("Log forecasts + monitor model performance", ["ai-ml/monitoring/monitor_models.py"]))
+    if download:   # needs today's forecast weather
+        plan.append(("Live forecast for tomorrow", ["ai-ml/forecasting/live_forecast.py"]))
     return plan
 
 

@@ -41,6 +41,10 @@ next-day flow estimates and anomaly detection → web dashboard with charts and 
 - **Next-day flow forecasting.** Linear Regression, Random Forest and XGBoost are compared
   against a *"tomorrow = today"* baseline on chronological train / validation / test years.
   Every prediction is traceable to its model version and input data.
+- **Live forecast for tomorrow.** Kalabagh and Sukkur are forecast to tomorrow every day: the model
+  steps forward from the last real GloFAS flow, using ERA5 and then bias-adjusted ECMWF forecast
+  weather. GloFAS's own forecast is shown beside it, and the step-by-step method is backtested on
+  the test years (+35-69 % one day ahead, +39-56 % three days ahead, best case).
 - **Anomaly detection.** Isolation Forest plus cleaning rules, checked against recorded flood
   events.
 - **Production-style MLOps.** Daily scheduled refresh with retraining kept separate, MLflow
@@ -53,7 +57,7 @@ A dark "control-room" portal with seven pages:
 
 | Page | What it shows |
 |---|---|
-| **Command Center** | Basin map, every river site with latest flow and trend, next-day forecast, skill, monitoring, alerts, pipeline activity |
+| **Command Center** | Basin map, every river site with latest flow and trend, tomorrow's forecast (HydroAI and GloFAS), skill, monitoring, alerts, pipeline activity |
 | **River Monitoring** | Daily flow / reservoir level with catchment rain, quality flags and model predictions |
 | **Flood Mapping** | 2022 satellite flood water, 26 recorded flood events, rivers, catchments |
 | **AI Forecasting** | Run the production model for any date; compare with persistence and the actual value |

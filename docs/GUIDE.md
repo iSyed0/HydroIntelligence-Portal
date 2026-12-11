@@ -160,6 +160,26 @@ MLflow server.
 
 All three appear at the top of the dashboard's **Data Management** page and at `GET /api/v1/monitoring`.
 
+### Live forecast for tomorrow
+
+Every routine run (with downloads) also forecasts **tomorrow** at Kalabagh and Sukkur:
+
+| Step | Script | Writes |
+|---|---|---|
+| Download ECMWF weather forecast (12 points, incl. the days ERA5 has not published) and GloFAS's own discharge forecast | `data-engineering/ingestion/fetch_forecasts.py` | `data/raw/forecasts/<date>/`, `public.weather_forecast_daily`, `public.discharge_forecast_daily` |
+| Step the production model day by day from the last real GloFAS flow to tomorrow | `ai-ml/forecasting/live_forecast.py` | `ml.live_forecasts` |
+| Backtest the step-by-step method on the test years (with `--retrain`) | `ai-ml/forecasting/backtest_live.py` | `outputs/metrics/live_backtest.json` |
+
+- ERA5 is used where it exists, ECMWF after it. ECMWF temperature and soil moisture are shifted per
+  point by their mean difference from ERA5 on the days both exist (ECMWF runs about 2.5 C warmer here).
+- NASA POWER inputs: rain from ECMWF, soil wetness and snow depth held at their last value.
+- Everything is stored as `modelled_forecast`; GloFAS's forecast is a comparison only, never an input.
+- Backtest (test years 2020 - May 2025, ERA5 weather, so a best case): skill vs "flow stays the same"
+  Kalabagh +35 / +43 / +39 % and Sukkur +69 / +57 / +56 % at 1 / 2 / 3 days ahead.
+- Earlier "tomorrow" forecasts are scored against GloFAS operational flow when it arrives
+  (`GET /api/v1/forecasts/tomorrow`, `track_record`).
+- Tarbela is not forecast live: WAPDA's published measurements end on 2024-12-19.
+
 ### Continuous integration
 
 `.github/workflows/ci.yml` runs on every push. It runs the unit tests, compiles all Python
@@ -192,6 +212,7 @@ bad input) give clear error messages.
 | `GET /predictions?site_id=` | Stored next-day predictions on the test years, next to actual values |
 | `POST /predictions/discharge` | Runs the site's selected model now; returns model version and data types |
 | `GET /models?site_id=` | Trained models with validation and test scores |
+| `GET /forecasts/tomorrow` | Live forecast for tomorrow (Kalabagh, Sukkur): step-by-step path, GloFAS forecast, weather inputs, backtest, track record |
 | `GET /anomalies` | Unusual days: cleaning rules and Isolation Forest, with flood comparison |
 | `GET /flood-maps`, `/catchments`, `/rivers` | GeoJSON map layers |
 | `GET /boundaries?level=&bbox=` | Pakistan boundaries: national, province, division, district, tehsil, union_council (bbox required) |
@@ -210,7 +231,7 @@ HydroAI/
 │   ├── transformation/     build_silver.py  (cleaning and flags)
 │   └── feature_engineering/build_gold.py    (model inputs)
 ├── ai-ml/
-│   ├── forecasting/        train_next_day.py
+│   ├── forecasting/        train_next_day.py, live_forecast.py, backtest_live.py
 │   └── anomaly_detection/  detect_anomalies.py
 ├── scripts/                run_pipeline.py, start_dev.ps1
 ├── data/                   raw/ (Bronze), processed/ (Silver files), gold/   - not in Git
@@ -248,8 +269,9 @@ Sudden flood peaks are still predicted late or too low.
 ## Known limitations
 
 - **WAPDA measurements end on 2024-12-19.** The WAPDA website links no newer workbook.
-- **ERA5 is published about 5 days late**, so the latest forecast starts about 5 days behind
-  today. A live system would need weather forecasts.
+- **ERA5 is published about 5 days late.** The live forecast for tomorrow fills the gap with ECMWF
+  forecast weather (bias-adjusted to ERA5) and steps the model forward up to 3 days; its accuracy is
+  lower than the test-year scores and is tracked as forecasts are scored.
 - **Accuracy drops on GloFAS operational input** (measured by monitoring, Jun 2025 - Dec 2026).
   Kalabagh beats persistence by 16 % on operational values, against 29 % on the reanalysis test
   years; Sukkur by 60 % against 62 %.

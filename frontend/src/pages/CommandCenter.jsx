@@ -74,7 +74,7 @@ function Hud({ stations }) {
   const [focus, setFocus] = useState(false);
   const [briefing, setBriefing] = useState(false);
   const [selected, setSelected] = useState(null);
-  const [expanded, setExpanded] = useState(() => new Set(["kalabagh"]));
+  const [expanded, setExpanded] = useState(() => new Set());   // cards start closed; click to open
   const [layers, setLayers] = useState(Object.fromEntries(MAP_LAYERS.map((l) => [l.id, l.id !== "catchments"])));
   const [bounds, setBounds] = useState(BOUNDARY_DEFAULTS);
   const [mapInfo, setMapInfo] = useState(null);
@@ -89,6 +89,7 @@ function Hud({ stations }) {
   const monitoring = useApi(api.monitoring, []);
   const pipeline = useApi(api.pipelineStatus, []);
   const history = useApi(api.pipelineHistory, []);
+  const tomorrow = useApi(api.tomorrow, []);
   const selectedModels = (models.data || []).filter((m) => m.selected);
 
   // Keyboard: Ctrl + \ = focus mode, Esc = close the briefing.
@@ -203,7 +204,8 @@ function Hud({ stations }) {
               <SiteCard key={s.site_id} station={s} series={series[s.site_id]} open={expanded.has(s.site_id)}
                         active={selected === s.site_id} onToggle={() => toggleCard(s.site_id)}
                         model={selectedModels.find((m) => m.site_id === s.site_id)}
-                        live={monitoring.data?.model_performance.checks.find((c) => c.site_id === s.site_id && c.window_days === 30)} />
+                        live={monitoring.data?.model_performance.checks.find((c) => c.site_id === s.site_id && c.window_days === 30)}
+                        tomorrow={tomorrow.data} />
             ))}
           </ul>
           <p className="border-t border-line px-4 py-2 text-[10.5px] text-ink-3">Click a site to fly to it. Several cards can stay open.</p>
@@ -547,7 +549,8 @@ function KpiStrip({ stations, health, models, anomalies, mapInfo }) {
 }
 
 // ---------------------------------------------------------------- telemetry card
-function SiteCard({ station: s, series, open, active, onToggle, model, live }) {
+function SiteCard({ station: s, series, open, active, onToggle, model, live, tomorrow }) {
+  const next = tomorrow?.sites.find((x) => x.site_id === s.site_id);
   const values = series?.values || [];
   const last = values.at(-1);
   const weekAgo = values.at(-8);
@@ -583,72 +586,142 @@ function SiteCard({ station: s, series, open, active, onToggle, model, live }) {
           <Sparkline values={values.slice(-90).map((v) => v.value)} color={typeColor(s.data_type)}
                      dashed={last?.data_type === "modelled_operational"} width={100} />
         </div>
+        {next && (
+          <p className="mt-2 flex items-center gap-1.5 text-[11.5px] text-ink-2" title="HydroAI forecast (modelled). Open the card for how it was made.">
+            <span className="h-2 w-2 rotate-45" style={{ background: "var(--series-2)" }} aria-hidden="true" />
+            Tomorrow, {dayMonth(next.issued_for_date)}: <span className="tabular font-semibold text-ink-1">{fmtNumber(next.predicted_m3s)}</span> m³/s
+            <span className="text-ink-3">forecast</span>
+          </p>
+        )}
       </button>
-      {open && <SiteDetail station={s} series={series} model={model} live={live} />}
+      {open && <SiteDetail station={s} series={series} model={model} live={live} tomorrow={tomorrow} next={next} />}
     </li>
   );
 }
 
-// The forecast shown is the NEWEST one the inputs allow. ERA5 weather arrives about 5 days late (and
-// WAPDA measurements end in Dec 2024), so its target day can be earlier than the latest flow value on
-// the card. The card says so, and shows the actual value for that day when it is already known.
-function SiteDetail({ station, series, model, live }) {
+function Tiles({ items }) {
+  return (
+    <div className="grid grid-cols-3 gap-2 text-[11.5px]">
+      {items.map(([k, v, sub, tip]) => (
+        <div key={k} className="min-w-0 rounded-lg border border-line bg-surface-1/70 px-2.5 py-1.5" title={tip}>
+          <p className="label-caps truncate">{k}</p>
+          <p className="tabular text-[15px] font-semibold text-ink-1">{v}</p>
+          <p className="truncate text-[10px] text-ink-3">{sub}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const signed = (v) => `${v >= 0 ? "+" : ""}${fmtNumber(v)}`;
+
+// Expanded site card.
+// 1. Tomorrow (Kalabagh, Sukkur): HydroAI's live forecast, stepped day by day from the last real
+//    GloFAS flow with ERA5 + ECMWF forecast weather; GloFAS's own forecast beside it; backtest score.
+// 2. Check: the newest forecast that can already be compared with an actual value (ERA5 weather ends
+//    ~5 days back; WAPDA measurements end Dec 2024).
+function SiteDetail({ station, series, model, live, tomorrow, next }) {
   const c = useColors();
   const forecast = useApi(() => (station.has_forecast_model ? api.forecast(station.site_id) : Promise.resolve(null)), [station.site_id]);
   const f = forecast.data;
   const actual = f && series?.values?.find((v) => v.date === f.issued_for_date);
   const latest = series?.values?.at(-1)?.date;
-  const lagDays = f && latest ? daysBetween(f.issued_for_date, latest) : 0;
-  const why = station.data_type === "observed_gauge"
-    ? `WAPDA measurements end ${fmtDate(latest)}, so the newest forecast is for the day after.`
-    : `Weather inputs (ERA5) run about 5 days behind, so the newest forecast is for ${fmtDate(f?.issued_for_date)}, ${lagDays} day${lagDays === 1 ? "" : "s"} before the latest flow.`;
+  const track = tomorrow?.track_record?.[station.site_id];
+  const w = tomorrow?.weather_inputs;
+
   const traces = useMemo(() => {
     if (!series?.values) return [];
     const t = splitByType(series.values).map((seg) => ({
       x: seg.x, y: seg.y, type: "scatter", mode: "lines", line: { color: c.series1, width: 1.8, dash: dashFor(seg.type) },
       fill: "tozeroy", fillcolor: "rgba(57,135,229,0.10)", name: TYPE_LABELS[seg.type] || "Flow",
-      hovertemplate: "%{y:,.0f} m³/s<extra></extra>",
+      hovertemplate: "%{x|%d %b %Y}: %{y:,.0f} m³/s<extra></extra>",
     }));
-    if (f) t.push({ x: [f.based_on_date, f.issued_for_date], y: [f.persistence_m3s, f.predicted_m3s], type: "scatter", mode: "lines+markers",
-                    line: { color: c.series2, width: 2, dash: "dot" }, marker: { size: [0, 9], symbol: "diamond", color: c.series2 },
-                    name: "Forecast", hovertemplate: "%{y:,.0f} m³/s<extra>Forecast</extra>" });
+    if (next) {
+      const gl = next.steps.filter((s) => s.glofas_forecast_m3s != null);
+      if (gl.length) t.push({ x: gl.map((s) => s.date), y: gl.map((s) => s.glofas_forecast_m3s), type: "scatter", mode: "lines+markers",
+                              line: { color: c.ink2, width: 1.5, dash: "dash" }, marker: { size: 5, color: c.ink2 },
+                              name: "GloFAS forecast", hovertemplate: "%{x|%d %b}: %{y:,.0f} m³/s<extra>GloFAS forecast</extra>" });
+      t.push({ x: [next.based_on_flow_date, ...next.steps.map((s) => s.date)], y: [next.based_on_flow_m3s, ...next.steps.map((s) => s.predicted_m3s)],
+               type: "scatter", mode: "lines+markers", line: { color: c.series2, width: 2, dash: "dot" },
+               marker: { size: [0, ...next.steps.map((_, i) => (i === next.steps.length - 1 ? 10 : 5))], symbol: "diamond", color: c.series2 },
+               name: "HydroAI forecast", hovertemplate: "%{x|%d %b}: %{y:,.0f} m³/s<extra>HydroAI forecast</extra>" });
+    } else if (f) {
+      t.push({ x: [f.based_on_date, f.issued_for_date], y: [f.persistence_m3s, f.predicted_m3s], type: "scatter", mode: "lines+markers",
+               line: { color: c.series2, width: 2, dash: "dot" }, marker: { size: [0, 9], symbol: "diamond", color: c.series2 },
+               name: "HydroAI forecast", hovertemplate: "%{x|%d %b %Y}: %{y:,.0f} m³/s<extra>HydroAI forecast</extra>" });
+    }
     return t;
-  }, [series, f, c]);
+  }, [series, f, next, c]);
 
   return (
     <div className="space-y-3 border-t border-line px-3.5 pb-3.5 pt-3">
+      {next ? (
+        <section className="space-y-2" aria-label="Forecast for tomorrow">
+          <p className="flex items-center justify-between">
+            <span className="label-caps text-ink-2">Tomorrow · {dayMonth(next.issued_for_date)}</span>
+            <span className="rounded-full border border-line-strong px-2 py-px text-[10px] text-ink-3">forecast</span>
+          </p>
+          <Tiles items={[
+            ["HydroAI", fmtNumber(next.predicted_m3s), `${signed(next.predicted_m3s - next.based_on_flow_m3s)} vs ${dayMonth(next.based_on_flow_date)}`,
+             `HydroAI forecast for ${fmtDate(next.issued_for_date)} (m³/s), ${next.lead_days} day steps from the last real flow on ${fmtDate(next.based_on_flow_date)} (${fmtNumber(next.based_on_flow_m3s)} m³/s).`],
+            ["GloFAS", next.glofas_forecast_m3s != null ? fmtNumber(next.glofas_forecast_m3s) : "-", "own forecast",
+             "Copernicus GloFAS's own forecast for the same day. An independent comparison: it is not an input to HydroAI."],
+            ["Backtest", next.backtest ? fmtPercent(next.backtest.skill_vs_persistence, 0) : "-", `${next.lead_days} d ahead, best case`,
+             next.backtest ? `Error vs "flow stays the same" over ${next.backtest.n} start days in the test years (${tomorrow.backtest_period?.join(" - ")}), `
+               + `${next.lead_days} days ahead, with weather known afterwards (ERA5) - so live accuracy will be lower.` : "Not backtested yet"],
+          ]} />
+          <p className="text-[10.5px] leading-snug text-ink-3">
+            Starts from GloFAS flow on {dayMonth(next.based_on_flow_date)} ({fmtNumber(next.based_on_flow_m3s)} m³/s) and steps {next.lead_days} days ahead.
+            {w && <> Weather: ERA5 to {dayMonth(w.era5_until)}, then the ECMWF forecast (temperature lowered {w.ecmwf_shift_mean.temp_mean_c.toFixed(1)} °C to match ERA5).
+              NASA soil and snow held at {dayMonth(w.nasa_until)}.</>}
+          </p>
+          <p className="text-[10.5px] leading-snug text-ink-3">
+            {track ? <>Live record, last {track.scored} day{track.scored === 1 ? "" : "s"} to {dayMonth(track.last_day)}: off by {fmtNumber(track.mae_m3s)} m³/s on average,
+              vs {fmtNumber(track.persistence_mae_m3s)} for "no change"{track.glofas_mae_m3s != null && <> and {fmtNumber(track.glofas_mae_m3s)} for GloFAS</>}.</>
+              : <>Live record: these forecasts are scored once GloFAS flow for the day arrives (about 2 days later).</>}
+          </p>
+        </section>
+      ) : station.has_forecast_model && tomorrow?.not_forecast?.[station.site_id] ? (
+        <p className="text-[11px] leading-snug text-ink-3"><span className="font-medium text-ink-2">No forecast for tomorrow.</span> {tomorrow.not_forecast[station.site_id]}</p>
+      ) : null}
+
       {station.has_forecast_model ? (
         forecast.loading ? <Loading label="Running model..." /> : forecast.error ? <ErrorBox error={forecast.error} /> : f && (
-          <div className="space-y-2">
-            <div className="grid grid-cols-3 gap-2 text-[11.5px]">
-              {[["Forecast", fmtNumber(f.predicted_m3s), `for ${dayMonth(f.issued_for_date)}`,
-                 `Model output for ${fmtDate(f.issued_for_date)}, from data up to ${fmtDate(f.based_on_date)} `
-                 + `(${f.predicted_m3s >= f.persistence_m3s ? "+" : ""}${fmtNumber(f.predicted_m3s - f.persistence_m3s)} m³/s vs that day).`],
-                ["Actual", actual ? fmtNumber(actual.value) : "-",
-                 actual ? (actual.data_type === "observed_gauge" ? "WAPDA" : "GloFAS") : "not published",
-                 actual ? `${TYPE_LABELS[actual.data_type] || actual.data_type} value for ${fmtDate(f.issued_for_date)}` : "No value for that day in the data yet"],
-                ["Skill", model ? fmtPercent(model.metrics_test.rmse_skill_vs_persistence, 0) : "-",
-                 live?.skill_vs_persistence != null ? `live 30 d: ${fmtPercent(live.skill_vs_persistence)}` : "test years",
-                 live ? `Test years: RMSE better than "tomorrow = today". Last 30 scored days (${fmtDate(live.first_day)} - ${fmtDate(live.last_day)}): ${fmtPercent(live.skill_vs_persistence)}` : "RMSE better than \"tomorrow = today\" on the test years"],
-              ].map(([k, v, sub, tip]) => (
-                <div key={k} className="rounded-lg border border-line bg-surface-1/70 px-2.5 py-1.5" title={tip}>
-                  <p className="label-caps truncate">{k}</p>
-                  <p className="tabular text-[15px] font-semibold text-ink-1">{v}</p>
-                  <p className="truncate text-[10px] text-ink-3">{sub}</p>
-                </div>
-              ))}
-            </div>
-            {(lagDays > 0 || !actual) && <p className="text-[10.5px] leading-snug text-ink-3">{why}</p>}
-          </div>
+          <section className="space-y-2" aria-label="Forecast checked against the actual value">
+            <p className="label-caps text-ink-2">{actual ? "Check" : "Newest forecast"} · {dayMonth(f.issued_for_date)}</p>
+            <Tiles items={[
+              ["Forecast", fmtNumber(f.predicted_m3s), "from day before",
+               `Model output for ${fmtDate(f.issued_for_date)} from ${station.data_type === "observed_gauge" ? "measured" : "ERA5"} inputs up to ${fmtDate(f.based_on_date)} `
+               + `(${signed(f.predicted_m3s - f.persistence_m3s)} m³/s vs that day).`],
+              ["Actual", actual ? fmtNumber(actual.value) : "-", actual ? (actual.data_type === "observed_gauge" ? "WAPDA" : "GloFAS") : "not published",
+               actual ? `${TYPE_LABELS[actual.data_type] || actual.data_type} value for ${fmtDate(f.issued_for_date)}` : "No value for that day in the data"],
+              ["Skill", model ? fmtPercent(model.metrics_test.rmse_skill_vs_persistence, 0) : "-",
+               live?.skill_vs_persistence != null ? `live 30 d: ${fmtPercent(live.skill_vs_persistence)}` : "test years",
+               live ? `Test years: RMSE better than "tomorrow = today". Last 30 scored days (${fmtDate(live.first_day)} - ${fmtDate(live.last_day)}): ${fmtPercent(live.skill_vs_persistence)}` : "RMSE better than \"tomorrow = today\" on the test years"],
+            ]} />
+            <p className="text-[10.5px] leading-snug text-ink-3">
+              {station.data_type === "observed_gauge"
+                ? `WAPDA measurements end ${fmtDate(latest)}, so this is the newest forecast possible and there is no actual value to compare.`
+                : "The newest day with ERA5 weather (about 5 days late), so the forecast can be checked against the actual flow."}
+            </p>
+          </section>
         )
       ) : (
         <p className="text-[11.5px] text-ink-3">No forecast model for this site - {station.data_type === "observed_gauge" ? "measured" : "model"} data for monitoring and anomaly detection.</p>
       )}
+
       {!series ? <Loading /> : series.error ? <ErrorBox error={series.error} /> : (
-        <Chart data={traces} height={150} label={`${station.name} flow, last 180 days`}
-               layout={{ showlegend: false, margin: { l: 4, r: 4, t: 4, b: 4 }, yaxis: { rangemode: "tozero", tickfont: { size: 10, color: c.ink3 } }, xaxis: { type: "date", tickfont: { size: 10, color: c.ink3 } } }} />
+        <div>
+          <Chart data={traces} height={150} label={`${station.name} flow, last 180 days${next ? ", with the forecast to tomorrow" : ""}`}
+                 layout={{ showlegend: false, margin: { l: 4, r: 4, t: 4, b: 4 }, yaxis: { rangemode: "tozero", tickfont: { size: 10, color: c.ink3 } }, xaxis: { type: "date", tickfont: { size: 10, color: c.ink3 } } }} />
+          <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[10.5px] text-ink-3" aria-hidden="true">
+            <span className="flex items-center gap-1"><span className="h-0.5 w-3.5" style={{ background: "var(--series-1)" }} />flow</span>
+            {(next || f) && <span className="flex items-center gap-1"><span className="w-3.5 border-t-2 border-dotted" style={{ borderColor: "var(--series-2)" }} />HydroAI forecast</span>}
+            {next?.steps.some((s) => s.glofas_forecast_m3s != null) && <span className="flex items-center gap-1"><span className="w-3.5 border-t-2 border-dashed" style={{ borderColor: "var(--ink-2)" }} />GloFAS forecast</span>}
+          </p>
+        </div>
       )}
-      {f && <p className="text-[10.5px] text-ink-3">{ALGORITHM_NAMES[f.model.algorithm]} · v{f.model.model_version} · starts from {TYPE_LABELS[f.input_data_type] || f.input_data_type}. Values in m³/s.</p>}
+      {f && <p className="text-[10.5px] text-ink-3">{ALGORITHM_NAMES[f.model.algorithm]} · v{f.model.model_version}. Values in m³/s.</p>}
       <div className="flex gap-3 text-[12px] font-medium">
         <Link to={`/rivers?site=${station.site_id}`} className="text-accent hover:text-ink-1">River Monitoring →</Link>
         {station.has_forecast_model && <Link to={`/forecasting?site=${station.site_id}`} className="text-accent hover:text-ink-1">AI Forecasting →</Link>}

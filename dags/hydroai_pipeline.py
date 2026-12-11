@@ -46,6 +46,7 @@ with DAG(
         step("download_glofas_operational", f"{INGEST}/fetch_glofas_discharge.py --product operational"),
         step("download_era5", f"{INGEST}/fetch_openmeteo_weather.py --start {year_start} --end {yesterday}"),
         step("download_nasa_power", f"{INGEST}/fetch_nasa_power.py --start {year_start} --end {yesterday}"),
+        step("download_forecasts", f"{INGEST}/fetch_forecasts.py"),
     ]
     prune = step("prune_superseded_downloads",
                  "-c \"import sys; sys.path.insert(0, 'scripts'); import run_pipeline as r; "
@@ -57,8 +58,9 @@ with DAG(
     gold = step("build_gold", "data-engineering/feature_engineering/build_gold.py")
     quality = step("monitor_data_quality", "data-engineering/validation/monitor_data_quality.py")
     monitor = step("forecast_and_monitor_models", "ai-ml/monitoring/monitor_models.py")
+    tomorrow = step("live_forecast_tomorrow", "ai-ml/forecasting/live_forecast.py")
 
-    downloads >> prune >> load_glofas >> load_era5 >> load_nasa >> silver >> gold >> quality >> monitor
+    downloads >> prune >> load_glofas >> load_era5 >> load_nasa >> silver >> gold >> quality >> monitor >> tomorrow
 
 
 with DAG(
@@ -73,5 +75,6 @@ with DAG(
 ) as retrain:
     train = step("train_models", "ai-ml/forecasting/train_next_day.py")
     anomalies = step("detect_anomalies", "ai-ml/anomaly_detection/detect_anomalies.py")
+    backtest = step("backtest_live_forecast", "ai-ml/forecasting/backtest_live.py")
     monitor_new = step("forecast_and_monitor_models", "ai-ml/monitoring/monitor_models.py")
-    train >> anomalies >> monitor_new
+    train >> anomalies >> backtest >> monitor_new

@@ -269,3 +269,35 @@ class Health(BaseModel):
     data_last_date: dict[str, date | None] = Field(description="Newest day in each main input table")
     problems: list[str] = Field(description="Plain-language problems; empty when everything is fine")
     version: str
+
+
+class LiveStep(BaseModel):
+    date: date
+    lead_days: int = Field(description="Days after the last real GloFAS flow")
+    predicted_m3s: float
+    glofas_forecast_m3s: float | None = Field(description="GloFAS's own forecast for the day (comparison only)")
+
+
+class LiveSiteForecast(BaseModel):
+    site_id: str
+    issued_for_date: date = Field(description="Tomorrow")
+    predicted_m3s: float
+    glofas_forecast_m3s: float | None
+    lead_days: int
+    based_on_flow_date: date = Field(description="Last day with real (operational) GloFAS flow")
+    based_on_flow_m3s: float
+    model_id: str
+    model_version: str
+    steps: list[LiveStep]
+    backtest: dict[str, Any] | None = Field(description="Test-year scores of the step-by-step method at this lead (ERA5 weather: best case)")
+
+
+class TomorrowForecast(BaseModel):
+    run_date: date
+    data_type: Literal["modelled_forecast"]
+    weather_inputs: dict[str, Any]
+    backtest_note: str | None
+    backtest_period: list[str] | None
+    sites: list[LiveSiteForecast]
+    track_record: dict[str, dict[str, Any]] = Field(description="Earlier 'tomorrow' forecasts scored against GloFAS operational flow")
+    not_forecast: dict[str, str]

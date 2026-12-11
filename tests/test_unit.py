@@ -98,5 +98,9 @@ def test_prune_keeps_only_the_newest_overlapping_download(tmp_path, monkeypatch)
 def test_retraining_is_separate_from_the_routine_run():
     routine = [name for name, _ in pipeline.steps(download=True, retrain=False)]
     assert not any("Train" in n for n in routine)
-    assert routine[-1] == "Log forecasts + monitor model performance"
+    assert routine[-2:] == ["Log forecasts + monitor model performance", "Live forecast for tomorrow"]
+    assert routine.index("Download forecast inputs (ECMWF weather, GloFAS forecast)") < routine.index("Live forecast for tomorrow")
+    # Without downloads there is no fresh forecast weather, so no live forecast step.
+    offline = [name for name, _ in pipeline.steps(download=False, retrain=False)]
+    assert offline[-1] == "Log forecasts + monitor model performance"
     assert any("Train" in n for n, _ in pipeline.steps(download=False, retrain=True))

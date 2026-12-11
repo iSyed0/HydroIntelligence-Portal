@@ -135,3 +135,20 @@ def test_union_councils_need_small_bbox_and_are_not_official():
     assert client.get("/api/v1/boundaries?level=union_council&bbox=60,23,78,37").status_code == 400
     ucs = client.get("/api/v1/boundaries?level=union_council&bbox=73.5,31,74.8,32").json()["features"]
     assert ucs and all(f["properties"]["official"] is False for f in ucs)
+
+
+def test_tomorrow_forecast_is_labelled_and_traceable():
+    response = client.get("/api/v1/forecasts/tomorrow")
+    assert response.status_code in (200, 503)          # 503 = live forecast not run yet
+    if response.status_code == 503:
+        return
+    body = response.json()
+    assert body["data_type"] == "modelled_forecast"
+    assert {s["site_id"] for s in body["sites"]} <= {"kalabagh", "sukkur"}
+    assert "tarbela" in body["not_forecast"]
+    for site in body["sites"]:
+        assert site["steps"][-1]["date"] == site["issued_for_date"]
+        assert site["issued_for_date"] > site["based_on_flow_date"]
+        assert site["lead_days"] == len(site["steps"])
+        assert site["model_id"].startswith(f"next_day_{site['site_id']}_")
+    assert "era5_until" in body["weather_inputs"] and "nasa_held" in body["weather_inputs"]
