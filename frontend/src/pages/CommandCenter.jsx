@@ -29,6 +29,8 @@ const variableFor = (s) => (s.variables.includes("discharge") ? "discharge" : "i
 const typeColor = (t) => (t === "observed_gauge" ? "var(--observed)" : "var(--modelled)");
 const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86_400_000);
 const todayIso = () => new Date().toISOString().slice(0, 10);
+// "9 Dec" for dates in the current year, "20 Dec 2024" otherwise (so old data never looks current).
+const dayMonth = (d) => (d && d.startsWith(todayIso().slice(0, 4)) ? fmtDate(d).replace(/ \d{4}$/, "") : fmtDate(d));
 const narrow = () => typeof window !== "undefined" && window.innerWidth < 1024;
 
 const MAP_LAYERS = [
@@ -168,7 +170,7 @@ function Hud({ stations }) {
         <div className="absolute transition-all" style={{ left: padding.left, right: showDrawer ? GAP + DRAWER_W + GAP : GAP + 40, top }}>
           {showKpi ? (
             <div className="relative">
-              <KpiStrip stations={stations} health={health} models={models} anomalies={anomalies} pipeline={pipeline} mapInfo={mapInfo} />
+              <KpiStrip stations={stations} health={health} models={models} anomalies={anomalies} mapInfo={mapInfo} />
               <button type="button" onClick={() => setKpiOpen(false)} aria-label="Hide summary numbers"
                       className="hud-panel absolute -bottom-3 left-1/2 -translate-x-1/2 rounded-full px-3 py-0.5 text-[11px] text-ink-2 hover:text-ink-1">⌃</button>
             </div>
@@ -200,7 +202,8 @@ function Hud({ stations }) {
             {stations.map((s) => (
               <SiteCard key={s.site_id} station={s} series={series[s.site_id]} open={expanded.has(s.site_id)}
                         active={selected === s.site_id} onToggle={() => toggleCard(s.site_id)}
-                        model={selectedModels.find((m) => m.site_id === s.site_id)} />
+                        model={selectedModels.find((m) => m.site_id === s.site_id)}
+                        live={monitoring.data?.model_performance.checks.find((c) => c.site_id === s.site_id && c.window_days === 30)} />
             ))}
           </ul>
           <p className="border-t border-line px-4 py-2 text-[10.5px] text-ink-3">Click a site to fly to it. Several cards can stay open.</p>
@@ -497,9 +500,9 @@ function LeftRail({ open, onToggle, layers, setLayers, bounds, setBounds, style 
 }
 
 // ---------------------------------------------------------------- KPI strip
-function Kpi({ label, value, unit, detail, loading }) {
+function Kpi({ label, value, unit, detail, loading, tip }) {
   return (
-    <div className="hud-panel min-w-0 px-3.5 py-2.5">
+    <div className="hud-panel min-w-0 px-3.5 py-2.5" title={tip}>
       <p className="label-caps truncate">{label}</p>
       {loading ? <div className="mt-1.5 h-6 w-16 animate-pulse rounded bg-surface-3" /> : (
         <p className="tabular mt-0.5 truncate text-[21px] font-semibold leading-tight text-ink-1">
@@ -511,29 +514,40 @@ function Kpi({ label, value, unit, detail, loading }) {
   );
 }
 
-function KpiStrip({ stations, health, models, anomalies, pipeline, mapInfo }) {
-  const measured = stations.filter((s) => s.data_type === "observed_gauge").length;
-  const selected = (models.data || []).filter((m) => m.selected);
-  const best = selected.reduce((b, m) => ((m.metrics_test?.rmse_skill_vs_persistence ?? -1) > (b?.metrics_test?.rmse_skill_vs_persistence ?? -1) ? m : b), null);
-  const rows = pipeline.data?.tables.reduce((n, t) => n + t.rows, 0);
-  const ifCount = anomalies.data?.anomalies.filter((a) => a.method === "isolation_forest").length;
+// Six headline numbers. Each one states the period or date it covers, so the strip, the site cards
+// and the briefing all tell the same story (no "best of" figures, no undated totals).
+function KpiStrip({ stations, health, models, anomalies, mapInfo }) {
+  const measured = stations.filter((s) => s.data_type === "observed_gauge");
+  const modelled = stations.filter((s) => s.data_type !== "observed_gauge");
+  const lastOf = (list) => list.map((s) => s.last_date).filter(Boolean).sort().at(-1);
+  const skills = (models.data || []).filter((m) => m.selected).map((m) => m.metrics_test?.rmse_skill_vs_persistence).filter((v) => v != null);
+  const dates = health.data?.data_last_date || {};
+  const a = anomalies.data?.anomalies || [];
+  const years = a.length ? `${a.map((x) => x.date).sort()[0].slice(0, 4)}-${a.map((x) => x.date).sort().at(-1).slice(0, 4)}` : "";
   return (
     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-6" style={{ minHeight: KPI_H }}>
-      <Kpi label="River sites" value={stations.length} detail={`${measured} measured, ${stations.length - measured} modelled`} />
-      <Kpi label="Models live" loading={health.loading} value={health.data && Object.keys(health.data.models).length} detail="next-day flow" />
-      <Kpi label="Best skill" loading={models.loading} value={best && fmtPercent(best.metrics_test.rmse_skill_vs_persistence)}
-           detail={best && `${titleCase(best.site_id)} vs persistence`} />
+      <Kpi label="Data as of" loading={health.loading} value={dates.glofas_discharge && dayMonth(dates.glofas_discharge)}
+           detail={dates.era5_weather && `weather ${dayMonth(dates.era5_weather)}`}
+           tip={dates.era5_weather && `Newest data: GloFAS river flow ${fmtDate(dates.glofas_discharge)}; ERA5 weather ${fmtDate(dates.era5_weather)}; `
+             + `WAPDA measurements end ${fmtDate(dates.wapda_observed)} (no newer data published).`} />
+      <Kpi label="River sites" value={stations.length}
+           detail={`${modelled.length} live · ${measured.length} to ${lastOf(measured)?.slice(0, 4)}`}
+           tip={`${modelled.length} modelled sites (GloFAS) up to ${fmtDate(lastOf(modelled))}; ${measured.length} measured sites (WAPDA) up to ${fmtDate(lastOf(measured))}.`} />
+      <Kpi label="Models" loading={health.loading} value={health.data && Object.keys(health.data.models).length} detail="next-day flow"
+           tip={health.data && `Next-day flow models for ${Object.keys(health.data.models).map(titleCase).join(", ")}.`} />
+      <Kpi label="Model skill" loading={models.loading}
+           value={skills.length ? `${fmtPercent(Math.min(...skills), 0).replace("%", "")}–${fmtPercent(Math.max(...skills), 0).slice(1, -1)}` : null} unit="%"
+           detail="test years" tip={'Range over all 3 models: how much lower the error is than "tomorrow = today" on years never used for training. Live skill is in each site card and the Briefing.'} />
       <Kpi label="Anomalies" loading={anomalies.loading} value={anomalies.data && fmtNumber(anomalies.data.count)}
-           detail={anomalies.data && `${fmtNumber(ifCount)} Isolation Forest`} />
-      <Kpi label="Floods" loading={!mapInfo} value={mapInfo?.events} detail="GDACS events 1997-2025" />
-      <Kpi label="Database" loading={pipeline.loading} value={rows !== undefined ? `${fmtNumber(rows / 1e6, 2)}M` : null} unit="rows"
-           detail={pipeline.data && `${pipeline.data.tables.length} tables`} />
+           detail={years && `flags ${years}`}
+           tip="Unusual days flagged by Isolation Forest and cleaning rules, all sites, whole record. A history, not current alerts." />
+      <Kpi label="Floods" loading={!mapInfo} value={mapInfo?.events} detail="GDACS 1997-2025" tip="Recorded flood events in Pakistan (GDACS), 1997-2025." />
     </div>
   );
 }
 
 // ---------------------------------------------------------------- telemetry card
-function SiteCard({ station: s, series, open, active, onToggle, model }) {
+function SiteCard({ station: s, series, open, active, onToggle, model, live }) {
   const values = series?.values || [];
   const last = values.at(-1);
   const weekAgo = values.at(-8);
@@ -570,15 +584,24 @@ function SiteCard({ station: s, series, open, active, onToggle, model }) {
                      dashed={last?.data_type === "modelled_operational"} width={100} />
         </div>
       </button>
-      {open && <SiteDetail station={s} series={series} model={model} />}
+      {open && <SiteDetail station={s} series={series} model={model} live={live} />}
     </li>
   );
 }
 
-function SiteDetail({ station, series, model }) {
+// The forecast shown is the NEWEST one the inputs allow. ERA5 weather arrives about 5 days late (and
+// WAPDA measurements end in Dec 2024), so its target day can be earlier than the latest flow value on
+// the card. The card says so, and shows the actual value for that day when it is already known.
+function SiteDetail({ station, series, model, live }) {
   const c = useColors();
   const forecast = useApi(() => (station.has_forecast_model ? api.forecast(station.site_id) : Promise.resolve(null)), [station.site_id]);
   const f = forecast.data;
+  const actual = f && series?.values?.find((v) => v.date === f.issued_for_date);
+  const latest = series?.values?.at(-1)?.date;
+  const lagDays = f && latest ? daysBetween(f.issued_for_date, latest) : 0;
+  const why = station.data_type === "observed_gauge"
+    ? `WAPDA measurements end ${fmtDate(latest)}, so the newest forecast is for the day after.`
+    : `Weather inputs (ERA5) run about 5 days behind, so the newest forecast is for ${fmtDate(f?.issued_for_date)}, ${lagDays} day${lagDays === 1 ? "" : "s"} before the latest flow.`;
   const traces = useMemo(() => {
     if (!series?.values) return [];
     const t = splitByType(series.values).map((seg) => ({
@@ -596,16 +619,26 @@ function SiteDetail({ station, series, model }) {
     <div className="space-y-3 border-t border-line px-3.5 pb-3.5 pt-3">
       {station.has_forecast_model ? (
         forecast.loading ? <Loading label="Running model..." /> : forecast.error ? <ErrorBox error={forecast.error} /> : f && (
-          <div className="grid grid-cols-3 gap-2 text-[11.5px]">
-            {[["Next day", `${fmtNumber(f.predicted_m3s)}`, fmtDate(f.issued_for_date)],
-              ["Change", `${f.predicted_m3s >= f.persistence_m3s ? "+" : ""}${fmtNumber(f.predicted_m3s - f.persistence_m3s)}`, `vs ${fmtDate(f.based_on_date)}`],
-              ["Skill", model ? fmtPercent(model.metrics_test.rmse_skill_vs_persistence) : "-", "test years"]].map(([k, v, sub]) => (
-              <div key={k} className="rounded-lg border border-line bg-surface-1/70 px-2.5 py-1.5">
-                <p className="label-caps">{k}</p>
-                <p className="tabular text-[15px] font-semibold text-ink-1">{v}</p>
-                <p className="truncate text-[10px] text-ink-3">{sub}</p>
-              </div>
-            ))}
+          <div className="space-y-2">
+            <div className="grid grid-cols-3 gap-2 text-[11.5px]">
+              {[["Forecast", fmtNumber(f.predicted_m3s), `for ${dayMonth(f.issued_for_date)}`,
+                 `Model output for ${fmtDate(f.issued_for_date)}, from data up to ${fmtDate(f.based_on_date)} `
+                 + `(${f.predicted_m3s >= f.persistence_m3s ? "+" : ""}${fmtNumber(f.predicted_m3s - f.persistence_m3s)} m³/s vs that day).`],
+                ["Actual", actual ? fmtNumber(actual.value) : "-",
+                 actual ? (actual.data_type === "observed_gauge" ? "WAPDA" : "GloFAS") : "not published",
+                 actual ? `${TYPE_LABELS[actual.data_type] || actual.data_type} value for ${fmtDate(f.issued_for_date)}` : "No value for that day in the data yet"],
+                ["Skill", model ? fmtPercent(model.metrics_test.rmse_skill_vs_persistence, 0) : "-",
+                 live?.skill_vs_persistence != null ? `live 30 d: ${fmtPercent(live.skill_vs_persistence)}` : "test years",
+                 live ? `Test years: RMSE better than "tomorrow = today". Last 30 scored days (${fmtDate(live.first_day)} - ${fmtDate(live.last_day)}): ${fmtPercent(live.skill_vs_persistence)}` : "RMSE better than \"tomorrow = today\" on the test years"],
+              ].map(([k, v, sub, tip]) => (
+                <div key={k} className="rounded-lg border border-line bg-surface-1/70 px-2.5 py-1.5" title={tip}>
+                  <p className="label-caps truncate">{k}</p>
+                  <p className="tabular text-[15px] font-semibold text-ink-1">{v}</p>
+                  <p className="truncate text-[10px] text-ink-3">{sub}</p>
+                </div>
+              ))}
+            </div>
+            {(lagDays > 0 || !actual) && <p className="text-[10.5px] leading-snug text-ink-3">{why}</p>}
           </div>
         )
       ) : (
@@ -714,7 +747,7 @@ function MonitoringCard({ monitoring }) {
           <ul className="space-y-1.5">
             {perf.map((c) => (
               <li key={c.site_id} className="flex items-center justify-between gap-2">
-                <span className="text-ink-1">{titleCase(c.site_id)}</span>
+                <span className="text-ink-1">{titleCase(c.site_id)}<span className="ml-1.5 text-[10.5px] text-ink-3">to {fmtDate(c.last_day)}</span></span>
                 <span className="flex items-center gap-3">
                   <span className="tabular text-ink-2">{c.skill_vs_persistence !== null ? fmtPercent(c.skill_vs_persistence) : "-"}</span>
                   <StatusPill status={c.status} />
