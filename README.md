@@ -17,6 +17,7 @@ next-day flow estimates and anomaly detection → web dashboard with charts and 
 ![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
 ![Status](https://img.shields.io/badge/status-research%20prototype-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
+[![CI](https://github.com/iSyed0/HydroIntelligence-Portal/actions/workflows/ci.yml/badge.svg)](https://github.com/iSyed0/HydroIntelligence-Portal/actions/workflows/ci.yml)
 
 <img src="docs/images/command.png" alt="HydroAI Command Center: basin map, river sites, KPIs" width="100%">
 
